@@ -1,0 +1,104 @@
+@page "/inventory"
+@using POS.Application.DTOs
+@using POS.Domain.Enums
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Inventory")">
+<div>
+    <div class="page-header">
+        <h1 class="page-title">Inventory</h1>
+        @if (AuthState.IsAdmin)
+        {
+            <button class="btn btn-primary" @onclick="() => showAdjust = true">+ Adjust Stock</button>
+        }
+    </div>
+
+    @if (!string.IsNullOrEmpty(successMsg)) { <div class="alert alert-success">@successMsg</div> }
+
+    <div class="card">
+        <div class="card-header"><span class="card-title">Stock Movements</span></div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Product</th><th>Type</th><th>Qty</th><th>Before</th><th>After</th><th>Reference</th><th>Date</th></tr></thead>
+                <tbody>
+                    @foreach (var m in movements)
+                    {
+                        <tr>
+                            <td>@m.ProductName</td>
+                            <td>
+                                <span class="badge @(m.MovementType == "Sale" ? "badge-info" : m.MovementType == "Purchase" ? "badge-success" : m.MovementType == "Return" ? "badge-warning" : "badge-danger")">
+                                    @m.MovementType
+                                </span>
+                            </td>
+                            <td>@m.Quantity</td>
+                            <td>@m.PreviousStock</td>
+                            <td><strong>@m.NewStock</strong></td>
+                            <td><code>@m.Reference</code></td>
+                            <td>@m.CreatedAt.ToString("dd MMM yyyy HH:mm")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</CascadingValue>
+
+@if (showAdjust)
+{
+    <div class="modal-overlay" @onclick="() => showAdjust = false">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <span class="modal-title">Adjust Stock</span>
+                <button class="modal-close" @onclick="() => showAdjust = false">×</button>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Product</label>
+                <select class="form-select" @bind="adjProductId">
+                    <option value="0">-- Select Product --</option>
+                    @foreach (var p in products) { <option value="@p.Id">@p.Name (Current: @p.StockQuantity)</option> }
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Movement Type</label>
+                <select class="form-select" @bind="adjType">
+                    <option value="@StockMovementType.Purchase">Purchase</option>
+                    <option value="@StockMovementType.Adjustment">Adjustment</option>
+                    <option value="@StockMovementType.Return">Return</option>
+                </select>
+            </div>
+            <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" @bind="adjQty" /></div>
+            <div class="form-group"><label class="form-label">Reference</label><input class="form-control" @bind="adjRef" /></div>
+            <div class="form-group"><label class="form-label">Notes</label><input class="form-control" @bind="adjNotes" /></div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => showAdjust = false">Cancel</button>
+                <button class="btn btn-primary" @onclick="AdjustStock">Save</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<StockMovementDto> movements = [];
+    private List<ProductDto> products = [];
+    private bool showAdjust;
+    private int adjProductId, adjQty = 1;
+    private StockMovementType adjType = StockMovementType.Purchase;
+    private string adjRef = "", adjNotes = "";
+    private string? successMsg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        movements = await Api.GetStockMovementsAsync() ?? [];
+        products = await Api.GetProductsAsync() ?? [];
+    }
+
+    private async Task AdjustStock()
+    {
+        var res = await Api.AdjustStockAsync(new(adjProductId, adjQty, adjType, adjNotes, adjRef));
+        if (res.IsSuccessStatusCode) { successMsg = "Stock adjusted!"; showAdjust = false; movements = await Api.GetStockMovementsAsync() ?? []; }
+    }
+}

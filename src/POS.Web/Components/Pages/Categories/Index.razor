@@ -1,0 +1,417 @@
+@page "/categories"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Categories")">
+<div>
+
+    @* ── Top bar ──────────────────────────────────────────────────────────── *@
+    <div class="page-header">
+        <h1 class="page-title">Categories</h1>
+        @if (AuthState.IsAdmin)
+        {
+            <button class="btn btn-primary" @onclick="() => OpenModal(null)">+ Add Category</button>
+        }
+    </div>
+
+    @* ── Search + filter bar ──────────────────────────────────────────────── *@
+    <div class="card" style="margin-bottom:16px;padding:12px 20px">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <div style="flex:1;min-width:200px">
+                <input class="form-control" placeholder="🔍  Search by name or description…"
+                       @bind="searchQuery" @bind:event="oninput" />
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+                <input type="checkbox" id="showInactive" @bind="showInactive" @bind:after="StateHasChanged" />
+                <label for="showInactive" style="font-size:13px;white-space:nowrap">Show inactive</label>
+            </div>
+            <div style="font-size:13px;color:var(--text-muted)">
+                @(Filtered.Count()) categor@(Filtered.Count() == 1 ? "y" : "ies")
+            </div>
+        </div>
+    </div>
+
+    @* ── Alerts ───────────────────────────────────────────────────────────── *@
+    @if (!string.IsNullOrEmpty(successMsg))
+    { <div class="alert alert-success">@successMsg</div> }
+    @if (!string.IsNullOrEmpty(errorMsg))
+    { <div class="alert alert-danger">@errorMsg</div> }
+
+    @* ── Table ────────────────────────────────────────────────────────────── *@
+    <div class="card" style="padding:0">
+        @if (isLoading)
+        {
+            <div class="empty-state"><div class="spinner"></div><p style="margin-top:8px">Loading…</p></div>
+        }
+        else if (!Filtered.Any())
+        {
+            <div class="empty-state">
+                <div style="font-size:40px;margin-bottom:8px">🏷️</div>
+                @if (!string.IsNullOrEmpty(searchQuery))
+                { <p>No categories match "<strong>@searchQuery</strong>".</p> }
+                else if (AuthState.IsAdmin)
+                { <p>No categories yet. Add one to get started.</p> }
+                else
+                { <p>No categories found.</p> }
+            </div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:40px">#</th>
+                            <th @onclick='() => ToggleSort("Name")' style="cursor:pointer;user-select:none">
+                                Name @SortIcon("Name")
+                            </th>
+                            <th>Description</th>
+                            <th @onclick='() => ToggleSort("Products")' style="cursor:pointer;user-select:none;text-align:center">
+                                Products @SortIcon("Products")
+                            </th>
+                            <th>Status</th>
+                            <th>Slug</th>
+                            @if (AuthState.IsAdmin) { <th>Actions</th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var cat in Filtered)
+                        {
+                            <tr style="@(cat.IsActive ? "" : "opacity:0.55")">
+                                <td style="color:var(--text-muted);font-size:12px">@cat.Id</td>
+                                <td><strong>@cat.Name</strong></td>
+                                <td style="color:var(--text-muted);font-size:13px;max-width:280px">
+                                    <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                                        @(cat.Description ?? "—")
+                                    </div>
+                                </td>
+                                <td style="text-align:center">
+                                    <div style="display:flex;gap:4px;justify-content:center;flex-wrap:wrap">
+                                        <span class="badge @(cat.ActiveProductCount > 0 ? "badge-success" : "badge-info")"
+                                              title="Active products">@cat.ActiveProductCount active</span>
+                                        @if (cat.TotalProductCount > cat.ActiveProductCount)
+                                        {
+                                            <span class="badge badge-warning"
+                                                  title="Inactive products in this category">
+                                                @(cat.TotalProductCount - cat.ActiveProductCount) inactive
+                                            </span>
+                                        }
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="badge @(cat.IsActive ? "badge-success" : "badge-danger")">
+                                        @(cat.IsActive ? "Active" : "Inactive")
+                                    </span>
+                                </td>
+                                <td>
+                                    <code style="font-size:10px;color:var(--text-muted)">@cat.Slug</code>
+                                </td>
+                                @if (AuthState.IsAdmin)
+                                {
+                                    <td>
+                                        <div style="display:flex;gap:4px">
+                                            <button class="btn btn-sm btn-secondary"
+                                                    @onclick="() => OpenModal(cat)">Edit</button>
+                                            <button class="btn btn-sm btn-danger"
+                                                    @onclick="() => ConfirmDelete(cat)"
+                                                    title="@(cat.ActiveProductCount > 0 ? $"Cannot delete — {cat.ActiveProductCount} active product(s)" : "Deactivate category")"
+                                                    disabled="@(cat.ActiveProductCount > 0)">
+                                                Delete
+                                            </button>
+                                        </div>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="padding:10px 16px;border-top:1px solid var(--border);font-size:12px;color:var(--text-muted)">
+                @categories.Count(c => c.IsActive) active · @categories.Count(c => !c.IsActive) inactive
+                · @categories.Sum(c => c.ActiveProductCount) total active products
+            </div>
+        }
+    </div>
+
+</div>
+</CascadingValue>
+
+@* ── Create / Edit Modal ──────────────────────────────────────────────────── *@
+@if (showModal)
+{
+    <div class="modal-overlay" @onclick="CloseModal">
+        <div class="modal" @onclick:stopPropagation style="min-width:460px">
+            <div class="modal-header">
+                <span class="modal-title">@(editingId.HasValue ? "Edit Category" : "New Category")</span>
+                <button class="modal-close" @onclick="CloseModal">×</button>
+            </div>
+
+            @if (modalErrors.Length > 0)
+            {
+                <div class="alert alert-danger" style="margin-bottom:12px">
+                    @foreach (var e in modalErrors) { <div>@e</div> }
+                </div>
+            }
+
+            <div class="form-group">
+                <label class="form-label">Name *</label>
+                <input class="form-control" @bind="f.Name" @bind:event="oninput"
+                       placeholder="e.g. Electronics" maxlength="100" autofocus />
+                <div style="font-size:11px;color:var(--text-muted);margin-top:3px;display:flex;justify-content:space-between">
+                    <span>
+                        @if (!string.IsNullOrWhiteSpace(f.Name))
+                        {
+                            <span>Slug: <code>@SlugPreview</code></span>
+                        }
+                    </span>
+                    <span>@(100 - (f.Name?.Length ?? 0)) left</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Description</label>
+                <textarea class="form-control" rows="2" maxlength="500"
+                          @bind="f.Description" @bind:event="oninput"
+                          placeholder="Optional — briefly describe what belongs in this category"
+                          style="resize:vertical"></textarea>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:3px;text-align:right">
+                    @(500 - (f.Description?.Length ?? 0)) left
+                </div>
+            </div>
+
+            @if (editingId.HasValue)
+            {
+                <div class="form-group">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                        <input type="checkbox" @bind="f.IsActive" />
+                        <span>Active</span>
+                    </label>
+                    @if (!f.IsActive && editingActiveProductCount > 0)
+                    {
+                        <div class="alert alert-danger" style="margin-top:8px;font-size:13px">
+                            ⚠️ <strong>@editingActiveProductCount active product(s)</strong> are in this category.
+                            Deactivate or reassign them before deactivating this category.
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveCategory"
+                        disabled="@(modalLoading || string.IsNullOrWhiteSpace(f.Name))">
+                    @(modalLoading ? "Saving…" : editingId.HasValue ? "Save Changes" : "Add Category")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ── Delete Confirmation ──────────────────────────────────────────────────── *@
+@if (deleteTarget is not null)
+{
+    <div class="modal-overlay" @onclick="() => deleteTarget = null">
+        <div class="modal" @onclick:stopPropagation style="max-width:440px">
+            <div class="modal-header">
+                <span class="modal-title">Deactivate Category</span>
+                <button class="modal-close" @onclick="() => deleteTarget = null">×</button>
+            </div>
+            <p>Deactivate <strong>@deleteTarget.Name</strong>?</p>
+            <p style="font-size:13px;color:var(--text-muted);margin-top:6px">
+                This category will be hidden from product assignment. Products already using it
+                are not affected — they will still show this category name.
+            </p>
+            @if (!string.IsNullOrEmpty(deleteError))
+            {
+                <div class="alert alert-danger" style="margin-top:12px">@deleteError</div>
+            }
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+                <button class="btn btn-danger" @onclick="ExecuteDelete" disabled="@modalLoading">
+                    @(modalLoading ? "Deactivating…" : "Yes, Deactivate")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // ── State ─────────────────────────────────────────────────────────────────
+    private List<CategoryDto> categories = [];
+    private string  searchQuery          = string.Empty;
+    private bool    showInactive;
+    private bool    isLoading            = true;
+    private string? successMsg, errorMsg;
+
+    // Sorting
+    private string sortColumn     = "Name";
+    private bool   sortDescending;
+
+    // Modal
+    private bool         showModal;
+    private bool         modalLoading;
+    private int?         editingId;
+    private int          editingActiveProductCount;
+    private string[]     modalErrors = [];
+    private CategoryForm f           = new();
+
+    // Delete
+    private CategoryDto? deleteTarget;
+    private string?      deleteError;
+
+    // ── Computed ──────────────────────────────────────────────────────────────
+    private IEnumerable<CategoryDto> Filtered
+    {
+        get
+        {
+            var list = categories.AsEnumerable();
+            if (!showInactive) list = list.Where(c => c.IsActive);
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                var q = searchQuery.Trim().ToLower();
+                list = list.Where(c =>
+                    c.Name.ToLower().Contains(q) ||
+                    (c.Description?.ToLower().Contains(q) == true));
+            }
+            return sortColumn switch
+            {
+                "Products" => sortDescending
+                    ? list.OrderByDescending(c => c.ActiveProductCount)
+                    : list.OrderBy(c => c.ActiveProductCount),
+                _ => sortDescending
+                    ? list.OrderByDescending(c => c.Name)
+                    : list.OrderBy(c => c.Name)
+            };
+        }
+    }
+
+    private string SlugPreview => string.IsNullOrEmpty(f.Name) ? string.Empty
+        : f.Name.Trim().ToLower().Replace(" ", "-").Replace("&", "and").Replace("/", "-");
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+    protected override async Task OnInitializedAsync() => await LoadCategories();
+
+    private async Task LoadCategories()
+    {
+        isLoading = true;
+        try { categories = await Api.GetCategoriesAsync() ?? []; }
+        catch { errorMsg = "Failed to load categories. Check your connection."; }
+        finally { isLoading = false; }
+    }
+
+    // ── Sorting ───────────────────────────────────────────────────────────────
+    private void ToggleSort(string col)
+    {
+        if (sortColumn == col) sortDescending = !sortDescending;
+        else { sortColumn = col; sortDescending = false; }
+    }
+
+    private string SortIcon(string col) =>
+        sortColumn != col ? "" : sortDescending ? " ▼" : " ▲";
+
+    // ── Modal ─────────────────────────────────────────────────────────────────
+    private void OpenModal(CategoryDto? cat)
+    {
+        editingId = cat?.Id;
+        f = cat is null ? new() : new()
+        {
+            Name        = cat.Name,
+            Description = cat.Description ?? string.Empty,
+            IsActive    = cat.IsActive
+        };
+        editingActiveProductCount = cat?.ActiveProductCount ?? 0;
+        modalErrors = [];
+        successMsg  = null;
+        showModal   = true;
+    }
+
+    private void CloseModal()
+    {
+        showModal    = false;
+        modalErrors  = [];
+        modalLoading = false;
+    }
+
+    private async Task SaveCategory()
+    {
+        if (string.IsNullOrWhiteSpace(f.Name)) return;
+        modalLoading = true;
+        modalErrors  = [];
+        StateHasChanged();
+
+        HttpResponseMessage res;
+        if (editingId.HasValue)
+            res = await Api.UpdateCategoryAsync(editingId.Value,
+                new UpdateCategoryDto(f.Name.Trim(), NullIfEmpty(f.Description), f.IsActive));
+        else
+            res = await Api.CreateCategoryAsync(
+                new CreateCategoryDto(f.Name.Trim(), NullIfEmpty(f.Description)));
+
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg = editingId.HasValue
+                ? $"'{f.Name}' updated."
+                : $"'{f.Name}' created.";
+            CloseModal();
+            await LoadCategories();
+        }
+        else
+        {
+            var problem = await res.Content.ReadFromJsonAsync<ProblemResponse>();
+            modalErrors = problem?.Errors?.SelectMany(e => e.Value).ToArray()
+                ?? ["Save failed. Please check all fields and try again."];
+        }
+
+        modalLoading = false;
+    }
+
+    // ── Delete ────────────────────────────────────────────────────────────────
+    private void ConfirmDelete(CategoryDto cat)
+    {
+        deleteTarget = cat;
+        deleteError  = null;
+        successMsg   = null;
+    }
+
+    private async Task ExecuteDelete()
+    {
+        if (deleteTarget is null) return;
+        modalLoading = true;
+        deleteError  = null;
+
+        var res = await Api.DeleteCategoryAsync(deleteTarget.Id);
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg   = $"'{deleteTarget.Name}' deactivated.";
+            deleteTarget = null;
+            await LoadCategories();
+        }
+        else
+        {
+            var problem = await res.Content.ReadFromJsonAsync<ProblemResponse>();
+            deleteError = problem?.Errors?.SelectMany(e => e.Value).FirstOrDefault()
+                ?? "Delete failed.";
+        }
+
+        modalLoading = false;
+    }
+
+    private static string? NullIfEmpty(string? s) =>
+        string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // ── Inner types ───────────────────────────────────────────────────────────
+    private class CategoryForm
+    {
+        public string Name        { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+        public bool   IsActive    { get; set; } = true;
+    }
+
+    private record ProblemResponse(
+        string? Title, string? Detail,
+        Dictionary<string, string[]>? Errors);
+}

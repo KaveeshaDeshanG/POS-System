@@ -1,0 +1,133 @@
+@page "/account/profile"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("My Profile")">
+<div style="max-width:600px">
+
+    <div class="page-header">
+        <h1 class="page-title">My Profile</h1>
+    </div>
+
+    @if (profile is null)
+    {
+        <div class="empty-state"><div class="spinner"></div></div>
+    }
+    else
+    {
+        @* Profile Info *@
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Account Information</span>
+                <span class="badge @(AuthState.IsAdmin ? "badge-warning" : "badge-info")">
+                    @(AuthState.IsAdmin ? "Admin" : "Cashier")
+                </span>
+            </div>
+
+            @if (!string.IsNullOrEmpty(profileSuccess)) { <div class="alert alert-success">@profileSuccess</div> }
+            @if (!string.IsNullOrEmpty(profileError)) { <div class="alert alert-danger">@profileError</div> }
+
+            <div class="form-group">
+                <label class="form-label">Full Name</label>
+                <input class="form-control" @bind="editName" />
+            </div>
+            <div class="form-group">
+                <label class="form-label">Email</label>
+                <input class="form-control" value="@profile.Email" disabled />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+                <div>
+                    <div class="form-label">Last Login</div>
+                    <div style="color:var(--text-muted);font-size:13px">
+                        @(profile.LastLoginAt.HasValue ? profile.LastLoginAt.Value.ToString("dd MMM yyyy HH:mm") : "—")
+                    </div>
+                </div>
+                <div>
+                    <div class="form-label">Last IP</div>
+                    <div style="color:var(--text-muted);font-size:13px">@(profile.LastLoginIp ?? "—")</div>
+                </div>
+            </div>
+            <button class="btn btn-primary" @onclick="SaveProfile" disabled="@profileLoading">
+                @(profileLoading ? "Saving..." : "Save Changes")
+            </button>
+        </div>
+
+        @* Change Password *@
+        <div class="card">
+            <div class="card-header"><span class="card-title">Change Password</span></div>
+
+            @if (!string.IsNullOrEmpty(pwdSuccess)) { <div class="alert alert-success">@pwdSuccess</div> }
+            @if (!string.IsNullOrEmpty(pwdError)) { <div class="alert alert-danger">@pwdError</div> }
+
+            <div class="form-group">
+                <label class="form-label">Current Password</label>
+                <input class="form-control" type="password" @bind="currentPwd" autocomplete="current-password" />
+            </div>
+            <div class="form-group">
+                <label class="form-label">New Password</label>
+                <input class="form-control" type="password" @bind="newPwd" autocomplete="new-password"
+                       placeholder="Min 8 chars, upper, lower, digit, special" />
+            </div>
+            <div class="form-group">
+                <label class="form-label">Confirm New Password</label>
+                <input class="form-control" type="password" @bind="confirmPwd" autocomplete="new-password" />
+            </div>
+            <button class="btn btn-danger" @onclick="ChangePassword" disabled="@pwdLoading">
+                @(pwdLoading ? "Changing..." : "Change Password")
+            </button>
+            <div style="margin-top:8px;font-size:12px;color:var(--text-muted)">
+                Changing your password will sign you out of all other devices.
+            </div>
+        </div>
+    }
+
+</div>
+</CascadingValue>
+
+@code {
+    private ProfileDto? profile;
+    private string editName = string.Empty;
+    private string currentPwd = string.Empty, newPwd = string.Empty, confirmPwd = string.Empty;
+    private string? profileSuccess, profileError, pwdSuccess, pwdError;
+    private bool profileLoading, pwdLoading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AuthState.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        profile = await Api.GetProfileAsync();
+        if (profile is not null) editName = profile.FullName;
+    }
+
+    private async Task SaveProfile()
+    {
+        if (string.IsNullOrWhiteSpace(editName)) { profileError = "Name cannot be empty."; return; }
+        profileLoading = true; profileError = null; profileSuccess = null;
+        var res = await Api.UpdateProfileAsync(new UpdateProfileDto(editName.Trim()));
+        if (res.IsSuccessStatusCode) profileSuccess = "Profile updated successfully.";
+        else profileError = "Failed to update profile.";
+        profileLoading = false;
+    }
+
+    private async Task ChangePassword()
+    {
+        pwdError = null; pwdSuccess = null;
+        if (string.IsNullOrWhiteSpace(currentPwd) || string.IsNullOrWhiteSpace(newPwd))
+        { pwdError = "All password fields are required."; return; }
+        if (newPwd != confirmPwd) { pwdError = "New passwords do not match."; return; }
+        if (newPwd.Length < 8) { pwdError = "Password must be at least 8 characters."; return; }
+
+        pwdLoading = true;
+        var res = await Api.ChangePasswordAsync(new ChangePasswordDto(currentPwd, newPwd));
+        if (res.IsSuccessStatusCode)
+        {
+            pwdSuccess = "Password changed. You have been signed out of all other devices.";
+            currentPwd = newPwd = confirmPwd = string.Empty;
+        }
+        else pwdError = "Password change failed. Check your current password and ensure the new one meets all requirements.";
+        pwdLoading = false;
+    }
+}

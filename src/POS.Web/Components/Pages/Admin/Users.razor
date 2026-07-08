@@ -1,0 +1,229 @@
+@page "/admin/users"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("User Management")">
+<div>
+
+@if (!AuthState.IsAdmin) { Nav.NavigateTo("/"); return; }
+
+    <div class="page-header">
+        <h1 class="page-title">User Management</h1>
+        <button class="btn btn-primary" @onclick="() => ShowModal()">+ Add User</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(successMsg)) { <div class="alert alert-success">@successMsg</div> }
+    @if (!string.IsNullOrEmpty(errorMsg)) { <div class="alert alert-danger">@errorMsg</div> }
+
+    <div class="card">
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Name</th><th>Email</th><th>Role</th>
+                        <th>Status</th><th>Last Login</th><th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var u in users)
+                    {
+                        <tr>
+                            <td><strong>@u.FullName</strong></td>
+                            <td>@u.Email</td>
+                            <td>
+                                <span class="badge @(u.Role == "Admin" ? "badge-warning" : "badge-info")">
+                                    @u.Role
+                                </span>
+                            </td>
+                            <td>
+                                <span class="badge @(u.IsActive ? "badge-success" : "badge-danger")">
+                                    @(u.IsActive ? "Active" : "Inactive")
+                                </span>
+                            </td>
+                            <td style="font-size:12px;color:var(--text-muted)">
+                                @(u.LastLoginAt.HasValue ? u.LastLoginAt.Value.ToString("dd MMM yyyy HH:mm") : "Never")
+                            </td>
+                            <td>
+                                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                    <button class="btn btn-sm btn-secondary" @onclick="() => ShowModal(u)">Edit</button>
+                                    <button class="btn btn-sm btn-warning" @onclick="() => ShowResetModal(u)">Reset Pwd</button>
+                                    <button class="btn btn-sm @(u.IsActive ? "btn-danger" : "btn-success")"
+                                            @onclick="() => ToggleActive(u.Id, u.FullName, u.IsActive)">
+                                        @(u.IsActive ? "Deactivate" : "Activate")
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</CascadingValue>
+
+@* Create/Edit Modal *@
+@if (showModal)
+{
+    <div class="modal-overlay" @onclick="CloseModal">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <span class="modal-title">@(editingId == null ? "Add User" : "Edit User")</span>
+                <button class="modal-close" @onclick="CloseModal">×</button>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Full Name *</label>
+                <input class="form-control" @bind="f.FullName" placeholder="John Doe" />
+            </div>
+            <div class="form-group">
+                <label class="form-label">Email *</label>
+                <input class="form-control" type="email" @bind="f.Email"
+                       placeholder="user@shoppos.com" disabled="@(editingId != null)" />
+            </div>
+            @if (editingId == null)
+            {
+                <div class="form-group">
+                    <label class="form-label">Password *</label>
+                    <input class="form-control" type="password" @bind="f.Password"
+                           placeholder="Min 8 chars, upper, lower, digit, special" />
+                </div>
+            }
+            <div class="form-group">
+                <label class="form-label">Role *</label>
+                <select class="form-select" @bind="f.Role">
+                    <option value="Admin">Admin</option>
+                    <option value="Cashier">Cashier</option>
+                </select>
+            </div>
+            @if (editingId != null)
+            {
+                <div class="form-group">
+                    <label><input type="checkbox" @bind="f.IsActive" /> Active</label>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(modalError))
+            {
+                <div class="alert alert-danger" style="margin-top:8px">@modalError</div>
+            }
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveUser" disabled="@modalLoading">
+                    @(modalLoading ? "Saving..." : "Save")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* Reset Password Modal *@
+@if (showResetModal)
+{
+    <div class="modal-overlay" @onclick="() => showResetModal = false">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <span class="modal-title">Reset Password — @resetTargetName</span>
+                <button class="modal-close" @onclick="() => showResetModal = false">×</button>
+            </div>
+            <div class="form-group">
+                <label class="form-label">New Password *</label>
+                <input class="form-control" type="password" @bind="newPassword"
+                       placeholder="Min 8 chars, upper, lower, digit, special" />
+            </div>
+            @if (!string.IsNullOrEmpty(modalError))
+            {
+                <div class="alert alert-danger" style="margin-top:8px">@modalError</div>
+            }
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => showResetModal = false">Cancel</button>
+                <button class="btn btn-danger" @onclick="ExecuteReset" disabled="@modalLoading">
+                    @(modalLoading ? "Resetting..." : "Reset Password")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<UserSummaryDto> users = [];
+    private bool showModal, showResetModal, modalLoading;
+    private string? editingId, resetTargetId, resetTargetName, successMsg, errorMsg, modalError, newPassword;
+    private UserForm f = new();
+
+    protected override async Task OnInitializedAsync() => await LoadUsers();
+
+    private async Task LoadUsers() => users = await Api.GetUsersAsync() ?? [];
+
+    private void ShowModal(UserSummaryDto? u = null)
+    {
+        editingId = u?.Id;
+        f = u is null ? new() : new() { FullName = u.FullName, Email = u.Email, Role = u.Role, IsActive = u.IsActive };
+        modalError = null;
+        showModal = true;
+    }
+
+    private void CloseModal() { showModal = false; modalError = null; }
+
+    private async Task SaveUser()
+    {
+        modalLoading = true; modalError = null;
+        HttpResponseMessage res;
+        if (editingId != null)
+            res = await Api.UpdateUserAsync(editingId, new UpdateUserDto(f.FullName, f.IsActive));
+        else
+            res = await Api.CreateUserAsync(new CreateUserDto(f.FullName, f.Email, f.Password, f.Role));
+
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg = editingId != null ? "User updated." : "User created.";
+            CloseModal();
+            await LoadUsers();
+        }
+        else
+        {
+            var body = await res.Content.ReadAsStringAsync();
+            modalError = "Save failed. Check all fields meet requirements.";
+        }
+        modalLoading = false;
+    }
+
+    private void ShowResetModal(UserSummaryDto u)
+    {
+        resetTargetId = u.Id; resetTargetName = u.FullName;
+        newPassword = string.Empty; modalError = null;
+        showResetModal = true;
+    }
+
+    private async Task ExecuteReset()
+    {
+        if (string.IsNullOrWhiteSpace(newPassword)) { modalError = "Password is required."; return; }
+        modalLoading = true; modalError = null;
+        var res = await Api.ResetUserPasswordAsync(resetTargetId!, new AdminResetPasswordDto(newPassword));
+        if (res.IsSuccessStatusCode) { successMsg = $"Password reset for {resetTargetName}."; showResetModal = false; }
+        else modalError = "Reset failed. Password must meet complexity requirements.";
+        modalLoading = false;
+    }
+
+    private async Task ToggleActive(string id, string name, bool currentlyActive)
+    {
+        var res = await Api.ToggleUserActiveAsync(id);
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg = $"{name} has been {(currentlyActive ? "deactivated" : "activated")}.";
+            await LoadUsers();
+        }
+        else errorMsg = "Failed to update user status.";
+    }
+
+    private class UserForm
+    {
+        public string FullName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string Role { get; set; } = "Cashier";
+        public bool IsActive { get; set; } = true;
+    }
+}

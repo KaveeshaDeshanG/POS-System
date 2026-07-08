@@ -1,0 +1,101 @@
+@page "/customers"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Customers")">
+<div>
+    <div class="page-header">
+        <h1 class="page-title">Customers</h1>
+        <button class="btn btn-primary" @onclick="() => ShowModal()">+ Add Customer</button>
+    </div>
+
+    <div class="search-box" style="margin-bottom:16px">
+        <input class="form-control" placeholder="Search by name, phone, email..." @oninput="Search" style="max-width:300px" />
+    </div>
+
+    @if (!string.IsNullOrEmpty(successMsg)) { <div class="alert alert-success">@successMsg</div> }
+
+    <div class="card">
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>#</th><th>Name</th><th>Phone</th><th>Email</th><th>Address</th><th>Loyalty Pts</th><th>Actions</th></tr></thead>
+                <tbody>
+                    @foreach (var c in customers)
+                    {
+                        <tr>
+                            <td>@c.Id</td>
+                            <td><strong>@c.Name</strong></td>
+                            <td>@c.Phone</td>
+                            <td>@c.Email</td>
+                            <td>@c.Address</td>
+                            <td><span class="badge badge-info">@c.LoyaltyPoints pts</span></td>
+                            <td><button class="btn btn-sm btn-secondary" @onclick="() => ShowModal(c)">Edit</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</CascadingValue>
+
+@if (showModal)
+{
+    <div class="modal-overlay" @onclick="CloseModal">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <span class="modal-title">@(editingId.HasValue ? "Edit" : "Add") Customer</span>
+                <button class="modal-close" @onclick="CloseModal">×</button>
+            </div>
+            <div class="form-group"><label class="form-label">Name *</label><input class="form-control" @bind="f.Name" /></div>
+            <div class="form-group"><label class="form-label">Phone</label><input class="form-control" @bind="f.Phone" /></div>
+            <div class="form-group"><label class="form-label">Email</label><input class="form-control" @bind="f.Email" /></div>
+            <div class="form-group"><label class="form-label">Address</label><input class="form-control" @bind="f.Address" /></div>
+            @if (editingId.HasValue) { <div class="form-group"><label><input type="checkbox" @bind="f.IsActive" /> Active</label></div> }
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="Save">Save</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<CustomerDto> customers = [];
+    private bool showModal;
+    private int? editingId;
+    private CustForm f = new();
+    private string? successMsg;
+
+    protected override async Task OnInitializedAsync() => await Load();
+    private async Task Load() => customers = await Api.GetCustomersAsync() ?? [];
+
+    private async Task Search(ChangeEventArgs e)
+    {
+        var q = e.Value?.ToString() ?? "";
+        customers = q.Length > 1 ? await Api.SearchCustomersAsync(q) ?? [] : await Api.GetCustomersAsync() ?? [];
+    }
+
+    private void ShowModal(CustomerDto? c = null)
+    {
+        editingId = c?.Id;
+        f = c is null ? new() : new() { Name = c.Name, Phone = c.Phone ?? "", Email = c.Email ?? "", Address = c.Address ?? "", IsActive = c.IsActive };
+        showModal = true;
+    }
+    private void CloseModal() => showModal = false;
+
+    private async Task Save()
+    {
+        HttpResponseMessage res;
+        if (editingId.HasValue)
+            res = await Api.UpdateCustomerAsync(editingId.Value, new(f.Name, f.Email, f.Phone, f.Address, f.IsActive));
+        else
+            res = await Api.CreateCustomerAsync(new(f.Name, f.Email, f.Phone, f.Address));
+
+        if (res.IsSuccessStatusCode) { successMsg = "Saved!"; CloseModal(); await Load(); }
+    }
+
+    private class CustForm { public string Name { get; set; } = ""; public string Phone { get; set; } = ""; public string Email { get; set; } = ""; public string Address { get; set; } = ""; public bool IsActive { get; set; } = true; }
+}

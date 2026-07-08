@@ -1,0 +1,670 @@
+@page "/pos"
+@using POS.Application.DTOs
+@using POS.Domain.Enums
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("POS Terminal")">
+<div style="display:grid;grid-template-columns:1fr 400px;gap:16px;height:calc(100vh - 112px)">
+
+    @* ── LEFT: Product browser ───────────────────────────────────────────── *@
+    <div style="display:flex;flex-direction:column;overflow:hidden">
+
+        @* Search + category bar *@
+        <div style="display:flex;gap:8px;margin-bottom:12px;flex-shrink:0">
+            <input class="form-control" id="barcodeInput"
+                   placeholder="🔍  Search product or scan barcode…"
+                   value="@searchQuery"
+                   @oninput="OnSearchInput"
+                   @onkeydown="OnBarcodeKeyDown"
+                   @ref="searchInput"
+                   style="flex:1" />
+            <select class="form-select" style="width:160px" @bind="selectedCategoryId" @bind:after="FilterProducts">
+                <option value="0">All Categories</option>
+                @foreach (var c in categories)
+                { <option value="@c.Id">@c.Name</option> }
+            </select>
+        </div>
+
+        @* ── Product Preview Panel ──────────────────────────────────────────── *@
+        <div class="pos-product-preview" style="flex-shrink:0;margin-bottom:12px">
+            <div class="pos-preview-imgbox">
+                @if (HasProductImage && !imageLoadError)
+                {
+                    <img @key="@($"prev-{selectedProduct!.Id}")"
+                         src="@selectedProduct!.ImageUrl"
+                         alt="@selectedProduct!.Name"
+                         class="pos-preview-img"
+                         @onerror="OnPreviewImageError" />
+                }
+                else
+                {
+                    <div class="pos-preview-placeholder">📦</div>
+                }
+            </div>
+            <div class="pos-preview-info">
+                @if (selectedProduct is not null)
+                {
+                    <div class="pos-preview-name">@selectedProduct.Name</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">SKU: <code>@selectedProduct.SKU</code></div>
+                    <div style="font-size:20px;font-weight:700;color:var(--primary);margin-bottom:8px">@selectedProduct.Price.ToString("N2")</div>
+                    <span class="badge @StockBadge(selectedProduct.StockStatus)">
+                        @(selectedProduct.StockQuantity == 0 ? "Out of stock" : $"{selectedProduct.StockQuantity} in stock")
+                    </span>
+                    @if (!string.IsNullOrEmpty(selectedProduct.CategoryName))
+                    {
+                        <div style="font-size:11px;color:var(--text-muted);margin-top:8px">📂 @selectedProduct.CategoryName</div>
+                    }
+                    @if (!string.IsNullOrEmpty(selectedProduct.Description))
+                    {
+                        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">@selectedProduct.Description</div>
+                    }
+                }
+                else
+                {
+                    <div style="color:var(--text-muted)">
+                        <div style="font-weight:600;font-size:13px;margin-bottom:6px">No product selected</div>
+                        <div style="font-size:12px;line-height:1.6">
+                            Tap a product tile or<br/>scan a barcode to view details
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @* Product grid *@
+        <div style="flex:1;overflow-y:auto">
+            @if (isLoadingProducts)
+            {
+                <div class="empty-state"><div class="spinner"></div></div>
+            }
+            else if (!filteredProducts.Any())
+            {
+                <div class="empty-state">
+                    <div style="font-size:36px">📦</div>
+                    <p>No products found@(!string.IsNullOrEmpty(searchQuery) ? $" for \"{searchQuery}\"" : "").</p>
+                </div>
+            }
+            else
+            {
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;padding-bottom:4px">
+                    @foreach (var p in filteredProducts)
+                    {
+                        var tileSelected = selectedProduct?.Id == p.Id;
+                        <div class="product-tile @(p.StockQuantity == 0 ? "out-of-stock" : "") @(tileSelected ? "tile-selected" : "")"
+                             @onclick="() => OnProductTileClick(p)"
+                             style="cursor:@(p.StockQuantity == 0 ? "not-allowed" : "pointer");opacity:@(p.StockQuantity == 0 ? "0.45" : "1");border:2px solid @(p.StockQuantity == 0 ? "var(--danger)" : p.StockQuantity <= p.ReorderLevel ? "var(--warning)" : tileSelected ? "var(--primary)" : "var(--border)")">
+                            <div class="product-tile-name">@p.Name</div>
+                            <div class="product-tile-price">@p.Price.ToString("N2")</div>
+                            <div style="font-size:10px;margin-top:4px">
+                                <span class="badge @(p.StockQuantity == 0 ? "badge-danger" : p.StockQuantity <= p.ReorderLevel ? "badge-warning" : "badge-success")"
+                                      style="font-size:9px">
+                                    @(p.StockQuantity == 0 ? "Out of stock" : $"Stock: {p.StockQuantity}")
+                                </span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        @* Today's stats bar *@
+        @if (todayStats is not null)
+        {
+            <div style="display:flex;gap:16px;padding:10px 0 0;border-top:1px solid var(--border);margin-top:10px;font-size:12px;flex-shrink:0">
+                <span style="color:var(--text-muted)">Today:</span>
+                <span>💰 <strong>@todayStats.TodayRevenue.ToString("N2")</strong></span>
+                <span>🧾 <strong>@todayStats.TodayTransactions</strong> sales</span>
+                <span>📊 avg <strong>@todayStats.AvgTransactionValue.ToString("N2")</strong></span>
+                <button class="btn btn-sm btn-secondary" style="margin-left:auto;padding:2px 8px" @onclick="RefreshStats">↻</button>
+            </div>
+        }
+    </div>
+
+    @* ── RIGHT: Cart ─────────────────────────────────────────────────────── *@
+    <div class="pos-cart" style="display:flex;flex-direction:column;background:var(--card-bg);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden">
+
+        @* Cart header *@
+        <div style="padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
+            <span style="font-weight:700;font-size:15px">🛒 Cart <span style="font-size:12px;color:var(--text-muted);font-weight:400">(@cartItems.Count item@(cartItems.Count!=1?"s":""))</span></span>
+            @if (cartItems.Any())
+            {
+                <button class="btn btn-sm btn-danger" @onclick="ClearCart">Clear all</button>
+            }
+        </div>
+
+        @* Cart items *@
+        <div style="flex:1;overflow-y:auto;padding:8px">
+            @if (!cartItems.Any())
+            {
+                <div class="empty-state" style="padding:24px">
+                    <div style="font-size:32px">🛍️</div>
+                    <p style="font-size:13px;margin-top:6px">Tap a product to add it</p>
+                </div>
+            }
+            @foreach (var item in cartItems)
+            {
+                var itemSelected = selectedProduct?.Id == item.ProductId;
+                <div class="cart-item-row @(itemSelected ? "cart-item-active" : "")"
+                     @onclick="() => OnCartItemSelect(item)">
+                    <div style="display:flex;align-items:flex-start;gap:8px">
+                        @* Thumbnail *@
+                        @if (!string.IsNullOrEmpty(item.ImageUrl))
+                        {
+                            <img src="@item.ImageUrl" alt=""
+                                 style="width:36px;height:36px;object-fit:contain;border-radius:4px;border:1px solid var(--border);flex-shrink:0;background:#f8fafc"
+                                 onerror="this.style.display='none'" />
+                        }
+                        else
+                        {
+                            <div style="width:36px;height:36px;border:1px dashed var(--border);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;background:#f8fafc;color:#94a3b8">📦</div>
+                        }
+                        <div style="flex:1;min-width:0">
+                            <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                                @item.ProductName
+                            </div>
+                            <div style="font-size:11px;color:var(--text-muted)">
+                                @item.UnitPrice.ToString("N2") × @item.Quantity = <strong>@item.LineTotal.ToString("N2")</strong>
+                            </div>
+                        </div>
+                        <button class="btn btn-sm btn-danger" style="padding:2px 8px;flex-shrink:0"
+                                @onclick:stopPropagation
+                                @onclick="() => RemoveFromCart(item)">✕</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+                        @* Qty stepper *@
+                        <div style="display:flex;align-items:center;gap:4px">
+                            <button class="qty-btn" @onclick:stopPropagation @onclick="() => ChangeQty(item, -1)">−</button>
+                            <input type="number" min="1" max="@item.AvailableStock"
+                                   value="@item.Quantity"
+                                   @onchange="e => SetQty(item, int.TryParse(e.Value?.ToString(), out var q) ? q : 1)"
+                                   @onclick:stopPropagation
+                                   style="width:48px;text-align:center;border:1px solid var(--border);border-radius:4px;padding:2px 4px;font-size:13px" />
+                            <button class="qty-btn" @onclick:stopPropagation @onclick="() => ChangeQty(item, 1)"
+                                    disabled="@(item.Quantity >= item.AvailableStock)">+</button>
+                        </div>
+                        @* Per-item discount *@
+                        <div style="display:flex;align-items:center;gap:4px;margin-left:auto">
+                            <span style="font-size:11px;color:var(--text-muted)">Disc:</span>
+                            <input type="number" min="0" step="0.01"
+                                   value="@item.LineDiscount"
+                                   @onchange="e => SetItemDiscount(item, decimal.TryParse(e.Value?.ToString(), out var d) ? d : 0)"
+                                   @onclick:stopPropagation
+                                   style="width:64px;text-align:right;border:1px solid var(--border);border-radius:4px;padding:2px 6px;font-size:12px" />
+                        </div>
+                    </div>
+                    @if (item.LineDiscount > 0)
+                    {
+                        <div style="font-size:10px;color:var(--success);text-align:right;margin-top:2px">
+                            −@item.LineDiscount.ToString("N2") saved
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        @* Cart footer: customer, totals, payment, checkout *@
+        <div style="padding:12px 16px;border-top:1px solid var(--border);background:var(--bg);flex-shrink:0">
+
+            @* Customer *@
+            <div style="margin-bottom:10px">
+                @if (selectedCustomer is not null)
+                {
+                    <div style="display:flex;align-items:center;gap:8px;background:rgba(22,163,74,.08);border:1px solid rgba(22,163,74,.3);border-radius:6px;padding:6px 10px">
+                        <span style="font-size:12px">👤 <strong>@selectedCustomer.Name</strong> · @selectedCustomer.LoyaltyPoints pts</span>
+                        <button style="margin-left:auto;background:none;border:none;cursor:pointer;color:var(--danger);font-size:14px"
+                                @onclick="() => selectedCustomer = null">✕</button>
+                    </div>
+                }
+                else
+                {
+                    <div style="position:relative">
+                        <input class="form-control" placeholder="👤  Search customer (optional)…"
+                               style="font-size:13px"
+                               @oninput="SearchCustomers" />
+                        @if (customerSuggestions.Any())
+                        {
+                            <div style="position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid var(--border);border-radius:0 0 6px 6px;box-shadow:var(--shadow-md);z-index:10;max-height:120px;overflow-y:auto">
+                                @foreach (var c in customerSuggestions)
+                                {
+                                    <div style="padding:7px 12px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--border)"
+                                         @onclick="() => SelectCustomer(c)">
+                                        @c.Name <span style="color:var(--text-muted)">· @c.Phone</span>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @* Sale discount + Tax *@
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+                <div>
+                    <div class="form-label" style="font-size:11px;margin-bottom:3px">Sale Discount</div>
+                    <input class="form-control" type="number" min="0" step="0.01"
+                           @bind="saleDiscount" style="font-size:13px;padding:5px 8px" />
+                </div>
+                <div>
+                    <div class="form-label" style="font-size:11px;margin-bottom:3px">Tax Rate (%)</div>
+                    <input class="form-control" type="number" min="0" max="100" step="0.5"
+                           @bind="taxRate" style="font-size:13px;padding:5px 8px" />
+                </div>
+            </div>
+
+            @* Totals *@
+            <div style="background:#fff;border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;font-size:13px">
+                <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--text-muted)">
+                    <span>Subtotal</span><span>@SubTotal.ToString("N2")</span>
+                </div>
+                @if (saleDiscount > 0)
+                {
+                    <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--success)">
+                        <span>Sale Discount</span><span>−@saleDiscount.ToString("N2")</span>
+                    </div>
+                }
+                @{
+                    var taxableBase = SubTotal - saleDiscount;
+                    var taxAmt      = Math.Round(taxableBase * (taxRate / 100m), 2);
+                }
+                <div style="display:flex;justify-content:space-between;padding:2px 0;color:var(--text-muted)">
+                    <span>Tax (@taxRate%)</span><span>@taxAmt.ToString("N2")</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:6px 0 0;border-top:1px solid var(--border);margin-top:4px;font-weight:700;font-size:16px;color:var(--primary)">
+                    <span>TOTAL</span><span>@GrandTotal.ToString("N2")</span>
+                </div>
+            </div>
+
+            @* Payment method *@
+            <div style="display:flex;gap:6px;margin-bottom:10px">
+                @foreach (var pm in new[] { PaymentMethod.Cash, PaymentMethod.Card, PaymentMethod.UPI })
+                {
+                    var icon = pm switch { PaymentMethod.Cash => "💵", PaymentMethod.Card => "💳", PaymentMethod.UPI => "📱", _ => "" };
+                    <button class="btn @(paymentMethod == pm ? "btn-primary" : "btn-secondary")"
+                            style="flex:1;padding:6px;font-size:12px"
+                            @onclick="() => paymentMethod = pm">
+                        @icon @pm
+                    </button>
+                }
+            </div>
+
+            @* Cash tendered / change *@
+            @if (paymentMethod == PaymentMethod.Cash)
+            {
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+                    <div>
+                        <div class="form-label" style="font-size:11px;margin-bottom:3px">Cash Tendered</div>
+                        <input class="form-control" type="number" min="0" step="0.50"
+                               @bind="cashTendered" style="font-size:13px;padding:5px 8px" />
+                    </div>
+                    <div>
+                        <div class="form-label" style="font-size:11px;margin-bottom:3px">Change Due</div>
+                        <div style="padding:6px 8px;background:@(ChangeDue < 0 ? "#fee2e2" : "#dcfce7");border-radius:6px;font-size:14px;font-weight:700;color:@(ChangeDue < 0 ? "var(--danger)" : "var(--success)")">
+                            @ChangeDue.ToString("N2")
+                        </div>
+                    </div>
+                </div>
+            }
+
+            @* Alerts *@
+            @if (!string.IsNullOrEmpty(checkoutError))
+            {
+                <div class="alert alert-danger" style="margin-bottom:8px;padding:8px 12px;font-size:13px">
+                    @checkoutError
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(checkoutSuccess))
+            {
+                <div class="alert alert-success" style="margin-bottom:8px;padding:8px 12px;font-size:13px">
+                    ✓ @checkoutSuccess
+                    @if (lastSaleId.HasValue)
+                    {
+                        <a href="@Api.GetInvoicePdfUrl(lastSaleId.Value)" target="_blank"
+                           style="margin-left:8px;font-weight:600">Print Invoice</a>
+                    }
+                </div>
+            }
+
+            @* Process button *@
+            <button class="btn btn-success" style="width:100%;padding:12px;font-size:15px;font-weight:700"
+                    @onclick="ProcessSale"
+                    disabled="@(!cartItems.Any() || isProcessing || (paymentMethod == PaymentMethod.Cash && cashTendered < GrandTotal))">
+                @if (isProcessing)
+                { <span class="spinner" style="width:16px;height:16px;border-width:2px"></span><span style="margin-left:8px">Processing…</span> }
+                else
+                { <span>💳  Process Sale  [@GrandTotal.ToString("N2")]</span> }
+            </button>
+        </div>
+    </div>
+
+</div>
+</CascadingValue>
+
+<style>
+    /* Qty buttons */
+    .qty-btn { width:26px;height:26px;border:1px solid var(--border);background:var(--card-bg);border-radius:4px;cursor:pointer;font-weight:700;font-size:15px;display:flex;align-items:center;justify-content:center; }
+    .qty-btn:disabled { opacity:.4;cursor:default; }
+
+    /* Product tiles */
+    .product-tile { background:var(--card-bg);border-radius:var(--radius);padding:12px;text-align:center;transition:box-shadow .15s,border-color .15s; }
+    .product-tile:not(.out-of-stock):hover { box-shadow:0 0 0 3px var(--primary-light);border-color:var(--primary) !important; }
+    .product-tile.tile-selected { box-shadow:0 0 0 3px var(--primary-light); }
+    .product-tile-name { font-weight:600;font-size:12px;margin-bottom:4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical; }
+    .product-tile-price { color:var(--primary);font-weight:700;font-size:14px; }
+
+    /* Product preview panel */
+    .pos-product-preview { display:flex;gap:16px;align-items:flex-start;background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);padding:14px; }
+    .pos-preview-imgbox { width:160px;height:160px;flex-shrink:0;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#f8fafc;display:flex;align-items:center;justify-content:center; }
+    .pos-preview-img { width:100%;height:100%;object-fit:contain;transition:opacity .25s ease; }
+    .pos-preview-placeholder { font-size:56px;display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:#cbd5e1; }
+    .pos-preview-info { flex:1;min-width:0;padding-top:4px; }
+    .pos-preview-name { font-weight:700;font-size:15px;margin-bottom:4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4; }
+
+    /* Cart item rows */
+    .cart-item-row { background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:6px;cursor:pointer;transition:border-color .15s,background .15s; }
+    .cart-item-row:hover { background:#f1f5f9; }
+    .cart-item-row.cart-item-active { border-color:var(--primary);background:#eff6ff; }
+</style>
+
+@code {
+    // ── Data ──────────────────────────────────────────────────────────────────
+    private List<ProductDto>  allProducts      = [];
+    private List<ProductDto>  filteredProducts = [];
+    private List<CategoryDto> categories       = [];
+    private bool isLoadingProducts = true;
+
+    // ── Cart ──────────────────────────────────────────────────────────────────
+    private List<CartLine> cartItems = [];
+
+    // ── Product preview ───────────────────────────────────────────────────────
+    private ProductDto? selectedProduct;
+    private bool        imageLoadError;
+
+    // ── Filters ───────────────────────────────────────────────────────────────
+    private string searchQuery        = string.Empty;
+    private int    selectedCategoryId;
+    private System.Timers.Timer? _searchDebounce;
+    private ElementReference searchInput;
+
+    // ── Customer ──────────────────────────────────────────────────────────────
+    private CustomerDto?      selectedCustomer;
+    private List<CustomerDto> customerSuggestions = [];
+
+    // ── Checkout ──────────────────────────────────────────────────────────────
+    private decimal       saleDiscount;
+    private decimal       taxRate       = 18;
+    private PaymentMethod paymentMethod = PaymentMethod.Cash;
+    private decimal       cashTendered;
+    private bool          isProcessing;
+    private string?       checkoutError, checkoutSuccess;
+    private int?          lastSaleId;
+
+    // ── Stats ─────────────────────────────────────────────────────────────────
+    private SaleTodayStatsDto? todayStats;
+
+    // ── Computed ──────────────────────────────────────────────────────────────
+    private decimal SubTotal   => cartItems.Sum(i => i.LineTotal);
+    private decimal GrandTotal => Math.Max(0, SubTotal - saleDiscount + Math.Round((SubTotal - saleDiscount) * taxRate / 100m, 2));
+    private decimal ChangeDue  => paymentMethod == PaymentMethod.Cash ? cashTendered - GrandTotal : 0;
+
+    private bool HasProductImage =>
+        selectedProduct is not null && !string.IsNullOrWhiteSpace(selectedProduct.ImageUrl);
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(LoadProducts(), LoadCategories(), RefreshStats());
+    }
+
+    private async Task LoadProducts()
+    {
+        isLoadingProducts = true;
+        allProducts       = await Api.GetProductsAsync() ?? [];
+        FilterProducts();
+        isLoadingProducts = false;
+    }
+
+    private async Task LoadCategories()
+        => categories = await Api.GetCategoriesAsync() ?? [];
+
+    private async Task RefreshStats()
+        => todayStats = await Api.GetTodayStatsAsync();
+
+    // ── Product filtering ─────────────────────────────────────────────────────
+    private void FilterProducts()
+    {
+        filteredProducts = allProducts.Where(p =>
+        {
+            if (selectedCategoryId > 0 && p.CategoryId != selectedCategoryId) return false;
+            if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                var q = searchQuery.Trim().ToLower();
+                if (!p.Name.ToLower().Contains(q) && !p.SKU.ToLower().Contains(q)) return false;
+            }
+            return true;
+        }).ToList();
+    }
+
+    // ── Search with debounce ──────────────────────────────────────────────────
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        searchQuery = e.Value?.ToString() ?? string.Empty;
+        _searchDebounce?.Dispose();
+        _searchDebounce = new System.Timers.Timer(200);
+        _searchDebounce.Elapsed += (_, _) =>
+        {
+            _searchDebounce?.Dispose();
+            InvokeAsync(() => { FilterProducts(); StateHasChanged(); });
+        };
+        _searchDebounce.AutoReset = false;
+        _searchDebounce.Start();
+    }
+
+    // ── Barcode scan: Enter auto-adds exact SKU match ─────────────────────────
+    private async Task OnBarcodeKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter") return;
+        var q = searchQuery.Trim();
+        if (string.IsNullOrEmpty(q)) return;
+
+        var match = allProducts.FirstOrDefault(p =>
+            p.SKU.Equals(q, StringComparison.OrdinalIgnoreCase) && p.StockQuantity > 0);
+
+        if (match is not null)
+        {
+            AddToCart(match);
+            searchQuery = string.Empty;
+            FilterProducts();
+            await searchInput.FocusAsync();
+        }
+    }
+
+    // ── Product selection & preview ───────────────────────────────────────────
+    private void SelectProduct(ProductDto p)
+    {
+        selectedProduct = p;
+        imageLoadError  = false;
+    }
+
+    private void OnPreviewImageError()
+    {
+        imageLoadError = true;
+    }
+
+    private void OnProductTileClick(ProductDto p)
+    {
+        SelectProduct(p);
+        if (p.StockQuantity > 0) AddToCart(p);
+    }
+
+    private void OnCartItemSelect(CartLine item)
+    {
+        var product = allProducts.FirstOrDefault(p => p.Id == item.ProductId);
+        if (product is not null) SelectProduct(product);
+    }
+
+    // ── Cart operations ───────────────────────────────────────────────────────
+    private void AddToCart(ProductDto p)
+    {
+        checkoutError   = null;
+        checkoutSuccess = null;
+
+        var existing = cartItems.FirstOrDefault(i => i.ProductId == p.Id);
+        if (existing is not null)
+        {
+            if (existing.Quantity < existing.AvailableStock)
+                existing.Quantity++;
+            else
+                checkoutError = $"Only {existing.AvailableStock} unit(s) of '{p.Name}' available.";
+        }
+        else
+        {
+            cartItems.Add(new CartLine
+            {
+                ProductId      = p.Id,
+                ProductName    = p.Name,
+                SKU            = p.SKU,
+                ImageUrl       = p.ImageUrl,
+                UnitPrice      = p.Price,
+                Quantity       = 1,
+                AvailableStock = p.StockQuantity
+            });
+        }
+    }
+
+    private void RemoveFromCart(CartLine item)
+    {
+        cartItems.Remove(item);
+        if (selectedProduct?.Id == item.ProductId)
+        {
+            var next = cartItems.LastOrDefault();
+            if (next is not null)
+                OnCartItemSelect(next);
+            else
+                selectedProduct = null;
+        }
+    }
+
+    private void ChangeQty(CartLine item, int delta)
+    {
+        var newQty = item.Quantity + delta;
+        if (newQty <= 0) { RemoveFromCart(item); return; }
+        if (newQty > item.AvailableStock)
+        { checkoutError = $"Only {item.AvailableStock} unit(s) of '{item.ProductName}' available."; return; }
+        item.Quantity = newQty;
+        checkoutError = null;
+    }
+
+    private void SetQty(CartLine item, int qty)
+    {
+        if (qty <= 0) { RemoveFromCart(item); return; }
+        item.Quantity = Math.Min(qty, item.AvailableStock);
+    }
+
+    private void SetItemDiscount(CartLine item, decimal disc)
+    {
+        item.LineDiscount = Math.Clamp(disc, 0, item.UnitPrice * item.Quantity);
+    }
+
+    private void ClearCart()
+    {
+        cartItems.Clear();
+        selectedCustomer = null;
+        selectedProduct  = null;
+        saleDiscount     = 0;
+        cashTendered     = 0;
+        checkoutError    = null;
+        checkoutSuccess  = null;
+        lastSaleId       = null;
+    }
+
+    // ── Customer search ───────────────────────────────────────────────────────
+    private async Task SearchCustomers(ChangeEventArgs e)
+    {
+        var q = e.Value?.ToString() ?? string.Empty;
+        customerSuggestions = q.Length >= 2
+            ? await Api.SearchCustomersAsync(q) ?? []
+            : [];
+    }
+
+    private void SelectCustomer(CustomerDto c)
+    {
+        selectedCustomer    = c;
+        customerSuggestions = [];
+    }
+
+    // ── Process sale ──────────────────────────────────────────────────────────
+    private async Task ProcessSale()
+    {
+        if (!cartItems.Any()) { checkoutError = "Cart is empty."; return; }
+        if (paymentMethod == PaymentMethod.Cash && cashTendered < GrandTotal)
+        { checkoutError = "Cash tendered is less than the total."; return; }
+
+        isProcessing    = true;
+        checkoutError   = null;
+        checkoutSuccess = null;
+        StateHasChanged();
+
+        try
+        {
+            var dto = new CreateSaleDto(
+                selectedCustomer?.Id,
+                cartItems.Select(i => new CreateSaleItemDto(i.ProductId, i.Quantity, i.LineDiscount)).ToList(),
+                saleDiscount, taxRate, paymentMethod, null);
+
+            var res = await Api.CreateSaleAsync(dto);
+            if (res.IsSuccessStatusCode)
+            {
+                var sale    = await res.Content.ReadFromJsonAsync<SaleDto>();
+                lastSaleId  = sale?.Id;
+                checkoutSuccess = $"Sale complete! Invoice {sale?.InvoiceNumber}";
+                await LoadProducts();
+                await RefreshStats();
+                ClearCart();
+            }
+            else
+            {
+                var problem = await res.Content.ReadFromJsonAsync<ProblemResponse>();
+                checkoutError = problem?.Errors?.SelectMany(e => e.Value).FirstOrDefault()
+                    ?? "Sale failed. Please try again.";
+            }
+        }
+        catch { checkoutError = "Network error. Please check your connection."; }
+        finally { isProcessing = false; }
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+    private static string StockBadge(string status) => status switch
+    {
+        "InStock"    => "badge-success",
+        "LowStock"   => "badge-warning",
+        "OutOfStock" => "badge-danger",
+        _            => "badge-info"
+    };
+
+    // ── OnParametersSet: clean up debounce timer ──────────────────────────────
+    protected override void OnParametersSet()
+    {
+        _searchDebounce?.Dispose();
+        _searchDebounce = null;
+    }
+
+    // ── Inner types ───────────────────────────────────────────────────────────
+    private class CartLine
+    {
+        public int     ProductId      { get; set; }
+        public string  ProductName    { get; set; } = string.Empty;
+        public string  SKU            { get; set; } = string.Empty;
+        public string? ImageUrl       { get; set; }
+        public decimal UnitPrice      { get; set; }
+        public int     Quantity       { get; set; }
+        public decimal LineDiscount   { get; set; }
+        public int     AvailableStock { get; set; }
+        public decimal LineTotal      => UnitPrice * Quantity - LineDiscount;
+    }
+
+    private record ProblemResponse(string? Title, string? Detail, Dictionary<string, string[]>? Errors);
+}

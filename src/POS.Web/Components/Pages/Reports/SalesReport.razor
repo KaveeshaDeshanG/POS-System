@@ -1,0 +1,92 @@
+@page "/reports/sales"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Sales Report")">
+<div>
+    <div class="page-header">
+        <h1 class="page-title">Sales Report</h1>
+    </div>
+
+    <div class="card" style="margin-bottom:20px">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0"><label class="form-label">From</label><input class="form-control" type="date" @bind="dateFrom" /></div>
+            <div class="form-group" style="margin:0"><label class="form-label">To</label><input class="form-control" type="date" @bind="dateTo" /></div>
+            <button class="btn btn-primary" @onclick="Load">Generate Report</button>
+        </div>
+    </div>
+
+    @if (isLoading) { <div class="empty-state"><div class="spinner"></div></div> }
+    @if (report is not null)
+    {
+        <div class="grid grid-3" style="margin-bottom:20px">
+            <div class="stat-card"><div class="stat-icon" style="background:#dbeafe">💰</div><div><div class="stat-value">@report.TotalRevenue.ToString("N2")</div><div class="stat-label">Total Revenue</div></div></div>
+            <div class="stat-card"><div class="stat-icon" style="background:#dcfce7">📈</div><div><div class="stat-value">@report.TotalProfit.ToString("N2")</div><div class="stat-label">Total Profit</div></div></div>
+            <div class="stat-card"><div class="stat-icon" style="background:#fef3c7">🧾</div><div><div class="stat-value">@report.TotalTransactions</div><div class="stat-label">Transactions</div></div></div>
+        </div>
+
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-header"><span class="card-title">Top Products</span></div>
+                <table>
+                    <thead><tr><th>Product</th><th>Units Sold</th><th>Revenue</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in report.TopProducts)
+                        {
+                            <tr><td>@p.ProductName</td><td>@p.TotalSold</td><td>@p.Revenue.ToString("N2")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="card">
+                <div class="card-header"><span class="card-title">Payment Methods</span></div>
+                <table>
+                    <thead><tr><th>Method</th><th>Count</th><th>Amount</th></tr></thead>
+                    <tbody>
+                        @foreach (var pm in report.PaymentMethods)
+                        {
+                            <tr><td>@pm.Method</td><td>@pm.Count</td><td>@pm.Amount.ToString("N2")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><span class="card-title">Daily Summary</span></div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Date</th><th>Transactions</th><th>Revenue</th><th>Profit</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in report.DailySummary)
+                        {
+                            <tr>
+                                <td>@d.Date.ToString("dd MMM yyyy")</td>
+                                <td>@d.Transactions</td>
+                                <td>@d.Revenue.ToString("N2")</td>
+                                <td style="color:var(--success)">@d.Profit.ToString("N2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+</CascadingValue>
+
+@code {
+    private SalesReportDto? report;
+    private DateTime dateFrom = DateTime.Today.AddDays(-30);
+    private DateTime dateTo = DateTime.Today;
+    private bool isLoading;
+
+    private async Task Load()
+    {
+        isLoading = true;
+        report = await Api.GetSalesReportAsync(dateFrom, dateTo);
+        isLoading = false;
+    }
+}

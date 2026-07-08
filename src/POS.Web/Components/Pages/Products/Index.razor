@@ -1,0 +1,727 @@
+@page "/products"
+@using Microsoft.AspNetCore.Components.Forms
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Products")">
+<div>
+
+    @* ── Top bar ─────────────────────────────────────────────────────────── *@
+    <div class="page-header">
+        <h1 class="page-title">Products</h1>
+        @if (AuthState.IsAdmin)
+        {
+            <div style="display:flex;gap:8px">
+                <button class="btn btn-secondary" @onclick="OpenSeedModal">Generate Sample Data</button>
+                <button class="btn btn-secondary" @onclick="OpenBulkModal">Bulk Import</button>
+                <button class="btn btn-primary" @onclick='() => OpenModal(null)'>+ Add Product</button>
+            </div>
+        }
+    </div>
+
+    @* ── Filter bar ──────────────────────────────────────────────────────── *@
+    <div class="card" style="margin-bottom:16px;padding:14px 20px">
+        <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+            <div style="flex:1;min-width:200px">
+                <div class="form-label" style="margin-bottom:4px">Search</div>
+                <input class="form-control" placeholder="Name, SKU, description…"
+                       value="@filter.Search"
+                       @oninput="OnSearchInput" />
+            </div>
+            <div style="min-width:160px">
+                <div class="form-label" style="margin-bottom:4px">Category</div>
+                <select class="form-select" @bind="filter.CategoryId" @bind:after="LoadData">
+                    <option value="0">All Categories</option>
+                    @foreach (var c in categories)
+                    { <option value="@c.Id">@c.Name</option> }
+                </select>
+            </div>
+            <div style="min-width:140px">
+                <div class="form-label" style="margin-bottom:4px">Stock</div>
+                <select class="form-select" @bind="filter.StockFilter" @bind:after="LoadData">
+                    <option value="All">All</option>
+                    <option value="InStock">In Stock</option>
+                    <option value="LowStock">Low Stock</option>
+                    <option value="OutOfStock">Out of Stock</option>
+                </select>
+            </div>
+            <div style="min-width:120px">
+                <div class="form-label" style="margin-bottom:4px">Rows</div>
+                <select class="form-select" @bind="filter.PageSize" @bind:after="ResetAndLoad">
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;padding-bottom:2px">
+                <input type="checkbox" id="showInactive" @bind="filter.IncludeInactive"
+                       @bind:after="ResetAndLoad" />
+                <label for="showInactive" style="font-size:13px;white-space:nowrap">Show inactive</label>
+            </div>
+        </div>
+    </div>
+
+    @* ── Alerts ───────────────────────────────────────────────────────────── *@
+    @if (!string.IsNullOrEmpty(successMsg))
+    { <div class="alert alert-success">@successMsg</div> }
+    @if (!string.IsNullOrEmpty(errorMsg))
+    { <div class="alert alert-danger">@errorMsg</div> }
+
+    @* ── Table ────────────────────────────────────────────────────────────── *@
+    <div class="card" style="padding:0">
+        @if (isLoading)
+        {
+            <div class="empty-state"><div class="spinner"></div><p style="margin-top:8px">Loading…</p></div>
+        }
+        else if (paged is null || !paged.Items.Any())
+        {
+            <div class="empty-state">
+                <div style="font-size:40px;margin-bottom:8px">📦</div>
+                <p>No products found. @(AuthState.IsAdmin ? "Add one to get started." : string.Empty)</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:36px">#</th>
+                            <th>@SortHeader("SKU",    "SKU")</th>
+                            <th>@SortHeader("Name",   "Name")</th>
+                            <th>@SortHeader("Category","Category")</th>
+                            <th style="text-align:right">@SortHeader("Price","Price")</th>
+                            <th style="text-align:right">@SortHeader("Stock","Stock")</th>
+                            <th>Status</th>
+                            @if (AuthState.IsAdmin) { <th>Actions</th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ int rowNum = ((paged.Page - 1) * paged.PageSize) + 1; }
+                        @foreach (var p in paged.Items)
+                        {
+                            <tr>
+                                <td style="color:var(--text-muted);font-size:12px">@(rowNum++)</td>
+                                <td><code style="font-size:12px">@p.SKU</code></td>
+                                <td>
+                                    <strong>@p.Name</strong>
+                                    @if (!string.IsNullOrEmpty(p.Description))
+                                    {
+                                        <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px">@p.Description</div>
+                                    }
+                                </td>
+                                <td>@p.CategoryName</td>
+                                <td style="text-align:right">
+                                    <div>@p.Price.ToString("N2")</div>
+                                    <div style="font-size:10px;color:var(--text-muted)">cost @p.CostPrice.ToString("N2")</div>
+                                </td>
+                                <td style="text-align:right">
+                                    <span class="badge @StockBadge(p.StockStatus)">@p.StockQuantity</span>
+                                    @if (p.StockStatus is "LowStock" or "OutOfStock")
+                                    { <div style="font-size:10px;color:var(--text-muted)">min @p.ReorderLevel</div> }
+                                </td>
+                                <td>
+                                    <span class="badge @(p.IsActive ? "badge-success" : "badge-danger")">
+                                        @(p.IsActive ? "Active" : "Inactive")
+                                    </span>
+                                </td>
+                                @if (AuthState.IsAdmin)
+                                {
+                                    <td>
+                                        <div style="display:flex;gap:4px">
+                                            <button class="btn btn-sm btn-secondary"
+                                                    @onclick="() => OpenModal(p)">Edit</button>
+                                            <button class="btn btn-sm btn-danger"
+                                                    @onclick="() => ConfirmDelete(p)">Delete</button>
+                                        </div>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            @* ── Pagination ──────────────────────────────────────────────────── *@
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--border)">
+                <div style="font-size:13px;color:var(--text-muted)">
+                    Showing @(((paged.Page-1)*paged.PageSize)+1)–@(Math.Min(paged.Page*paged.PageSize,paged.TotalCount)) of <strong>@paged.TotalCount</strong> products
+                </div>
+                <div style="display:flex;gap:4px;align-items:center">
+                    <button class="btn btn-sm btn-secondary" disabled="@(!paged.HasPrevious)"
+                            @onclick="() => GoToPage(paged.Page - 1)">‹ Prev</button>
+
+                    @foreach (var pg in PageNumbers(paged.Page, paged.TotalPages))
+                    {
+                        @if (pg == -1)
+                        { <span style="padding:0 4px;color:var(--text-muted)">…</span> }
+                        else
+                        {
+                            <button class="btn btn-sm @(pg == paged.Page ? "btn-primary" : "btn-secondary")"
+                                    @onclick="() => GoToPage(pg)">@pg</button>
+                        }
+                    }
+
+                    <button class="btn btn-sm btn-secondary" disabled="@(!paged.HasNext)"
+                            @onclick="() => GoToPage(paged.Page + 1)">Next ›</button>
+                </div>
+            </div>
+        }
+    </div>
+
+</div>
+</CascadingValue>
+
+@* ── Create / Edit Modal ──────────────────────────────────────────────────── *@
+@if (showModal)
+{
+    <div class="modal-overlay" @onclick="CloseModal">
+        <div class="modal" @onclick:stopPropagation style="min-width:580px;max-width:680px">
+            <div class="modal-header">
+                <span class="modal-title">@(editingId.HasValue ? "Edit Product" : "Add Product")</span>
+                <button class="modal-close" @onclick="CloseModal">×</button>
+            </div>
+
+            @if (modalErrors.Length > 0)
+            {
+                <div class="alert alert-danger">
+                    @foreach (var e in modalErrors) { <div>@e</div> }
+                </div>
+            }
+
+            <div class="grid grid-2" style="gap:12px">
+                <div class="form-group" style="grid-column:1/-1">
+                    <label class="form-label">Product Name *</label>
+                    <input class="form-control" @bind="f.Name" placeholder="e.g. Wireless Mouse" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">SKU *</label>
+                    <input class="form-control" @bind="f.SKU" placeholder="e.g. WM-001"
+                           style="text-transform:uppercase" />
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:3px">Letters, digits, hyphens only</div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Category *</label>
+                    <select class="form-select" @bind="f.CategoryId">
+                        <option value="0">— Select category —</option>
+                        @foreach (var c in categories)
+                        { <option value="@c.Id">@c.Name</option> }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Selling Price *</label>
+                    <input class="form-control" type="number" step="0.01" min="0.01"
+                           @bind="f.Price" placeholder="0.00" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Cost Price *</label>
+                    <input class="form-control" type="number" step="0.01" min="0"
+                           @bind="f.CostPrice" placeholder="0.00" />
+                    @if (f.Price > 0 && f.CostPrice >= 0)
+                    {
+                        var margin = Math.Round((f.Price - f.CostPrice) / f.Price * 100, 1);
+                        <div style="font-size:11px;color:@(margin >= 0 ? "var(--success)" : "var(--danger)");margin-top:3px">
+                            Margin: @margin%
+                        </div>
+                    }
+                </div>
+                @if (!editingId.HasValue)
+                {
+                    <div class="form-group">
+                        <label class="form-label">Opening Stock</label>
+                        <input class="form-control" type="number" min="0"
+                               @bind="f.StockQuantity" placeholder="0" />
+                    </div>
+                }
+                <div class="form-group">
+                    <label class="form-label">Reorder Level</label>
+                    <input class="form-control" type="number" min="0"
+                           @bind="f.ReorderLevel" placeholder="10" />
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:3px">Alert when stock falls below this</div>
+                </div>
+                <div class="form-group" style="grid-column:1/-1">
+                    <label class="form-label">Image URL</label>
+                    <input class="form-control" @bind="f.ImageUrl" placeholder="https://…" />
+                </div>
+                <div class="form-group" style="grid-column:1/-1">
+                    <label class="form-label">Description</label>
+                    <textarea class="form-control" rows="2" @bind="f.Description"
+                              placeholder="Optional product description" style="resize:vertical"></textarea>
+                </div>
+                @if (editingId.HasValue)
+                {
+                    <div class="form-group" style="grid-column:1/-1">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                            <input type="checkbox" @bind="f.IsActive" />
+                            <span>Active — uncheck to hide this product from the POS terminal</span>
+                        </label>
+                    </div>
+                }
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveProduct" disabled="@modalLoading">
+                    @(modalLoading ? "Saving…" : editingId.HasValue ? "Save Changes" : "Add Product")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ── Delete Confirmation Modal ────────────────────────────────────────────── *@
+@if (deleteTarget is not null)
+{
+    <div class="modal-overlay" @onclick="() => deleteTarget = null">
+        <div class="modal" @onclick:stopPropagation style="max-width:440px">
+            <div class="modal-header">
+                <span class="modal-title">Confirm Delete</span>
+                <button class="modal-close" @onclick="() => deleteTarget = null">×</button>
+            </div>
+            <p>Are you sure you want to deactivate <strong>@deleteTarget.Name</strong>?</p>
+            <p style="font-size:12px;color:var(--text-muted);margin-top:6px">
+                The product will be hidden from the POS terminal but its historical sales data is preserved.
+            </p>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+                <button class="btn btn-danger" @onclick="ExecuteDelete" disabled="@modalLoading">
+                    @(modalLoading ? "Deleting…" : "Yes, Deactivate")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ── Bulk Import Modal ────────────────────────────────────────────────────── *@
+@if (showBulkModal)
+{
+    <div class="modal-overlay" @onclick="CloseBulkModal">
+        <div class="modal" @onclick:stopPropagation style="min-width:520px;max-width:700px">
+            <div class="modal-header">
+                <span class="modal-title">Bulk Import Products</span>
+                <button class="modal-close" @onclick="CloseBulkModal">×</button>
+            </div>
+
+            <p style="font-size:13px;color:var(--text-muted)">
+                Upload a CSV or Excel file with columns:
+                <code>Name, SKU, Price, CostPrice, StockQuantity, ReorderLevel, Category, Description, ImageUrl</code>.
+                Rows with errors are skipped and reported below — the rest import normally.
+            </p>
+            <p style="font-size:13px">
+                <a href="@Api.GetBulkImportTemplateUrl()" target="_blank">Download CSV template</a>
+            </p>
+
+            @if (!string.IsNullOrEmpty(bulkError))
+            {
+                <div class="alert alert-danger">@bulkError</div>
+            }
+
+            <div class="form-group">
+                <InputFile OnChange="HandleBulkFileSelected" accept=".csv,.xlsx,.xls" disabled="@bulkLoading" />
+            </div>
+
+            @if (bulkLoading)
+            {
+                <div class="empty-state"><div class="spinner"></div><p style="margin-top:8px">Importing…</p></div>
+            }
+            else if (bulkResult is not null)
+            {
+                <div class="alert @(bulkResult.FailureCount == 0 ? "alert-success" : "alert-warning")">
+                    Imported @bulkResult.SuccessCount of @bulkResult.TotalRows row(s).
+                    @(bulkResult.FailureCount > 0 ? $"{bulkResult.FailureCount} row(s) failed — see details below." : "")
+                </div>
+                @if (bulkResult.RowErrors.Any())
+                {
+                    <div class="table-wrap" style="max-height:220px;overflow-y:auto">
+                        <table>
+                            <thead><tr><th>Row</th><th>SKU</th><th>Errors</th></tr></thead>
+                            <tbody>
+                                @foreach (var e in bulkResult.RowErrors)
+                                {
+                                    <tr>
+                                        <td>@e.RowNumber</td>
+                                        <td><code style="font-size:12px">@e.SKU</code></td>
+                                        <td style="font-size:12px">@string.Join("; ", e.Errors)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            }
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseBulkModal">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@* ── Generate Sample Data Modal ───────────────────────────────────────────── *@
+@if (showSeedModal)
+{
+    <div class="modal-overlay" @onclick="CloseSeedModal">
+        <div class="modal" @onclick:stopPropagation style="min-width:520px;max-width:700px">
+            <div class="modal-header">
+                <span class="modal-title">Generate Sample Data</span>
+                <button class="modal-close" @onclick="CloseSeedModal">×</button>
+            </div>
+
+            <p style="font-size:13px;color:var(--text-muted)">
+                Creates 20-50 realistic sample products per category (Beverages, Snacks, Dairy, Bakery,
+                Personal Care, Household, Frozen Foods, plus any categories you already have), auto-creating
+                any of those categories that don't exist yet. Safe to run more than once — categories already
+                at their target are skipped, existing products are never duplicated or modified.
+            </p>
+
+            @if (!string.IsNullOrEmpty(seedError))
+            {
+                <div class="alert alert-danger">@seedError</div>
+            }
+
+            @if (seedLoading)
+            {
+                <div class="empty-state"><div class="spinner"></div><p style="margin-top:8px">Generating products…</p></div>
+            }
+            else if (seedResult is not null)
+            {
+                <div class="alert @(seedResult.FailureCount == 0 ? "alert-success" : "alert-warning")">
+                    Added @seedResult.SuccessCount new product(s) across @seedResult.GeneratedPerCategory.Count(kv => kv.Value > 0) categor(y/ies).
+                    @(seedResult.FailureCount > 0 ? $"{seedResult.FailureCount} row(s) failed." : "")
+                </div>
+                <div class="table-wrap" style="max-height:220px;overflow-y:auto">
+                    <table>
+                        <thead><tr><th>Category</th><th style="text-align:right">Generated</th></tr></thead>
+                        <tbody>
+                            @foreach (var kv in seedResult.GeneratedPerCategory.OrderByDescending(kv => kv.Value))
+                            {
+                                <tr><td>@kv.Key</td><td style="text-align:right">@kv.Value</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="CloseSeedModal">Close</button>
+                <button class="btn btn-primary" @onclick="RunSeed" disabled="@seedLoading">
+                    @(seedLoading ? "Generating…" : "Generate")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // ── State ─────────────────────────────────────────────────────────────────
+    private PagedProductsDto? paged;
+    private List<CategoryDto> categories = [];
+    private bool isLoading = true;
+    private string? successMsg, errorMsg;
+
+    // Filter state
+    private FilterState filter = new();
+
+    // Debounce
+    private System.Timers.Timer? _debounce;
+
+    // Modal state
+    private bool showModal;
+    private bool modalLoading;
+    private int? editingId;
+    private string[] modalErrors = [];
+    private ProductForm f = new();
+
+    // Delete state
+    private ProductDto? deleteTarget;
+
+    // Bulk import state
+    private bool showBulkModal;
+    private bool bulkLoading;
+    private string? bulkError;
+    private BulkImportResultDto? bulkResult;
+
+    // Sample data generator state
+    private bool showSeedModal;
+    private bool seedLoading;
+    private string? seedError;
+    private ProductSeedResultDto? seedResult;
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+    protected override async Task OnInitializedAsync()
+    {
+        categories = await Api.GetCategoriesAsync() ?? [];
+        await LoadData();
+    }
+
+    // ── Data loading ──────────────────────────────────────────────────────────
+    private async Task LoadData()
+    {
+        isLoading = true;
+        errorMsg = null;
+        StateHasChanged();
+        try
+        {
+            paged = await Api.GetProductsPagedAsync(
+                filter.Search, filter.CategoryId == 0 ? null : filter.CategoryId,
+                filter.IncludeInactive, filter.StockFilter,
+                filter.SortBy, filter.SortDescending,
+                filter.Page, filter.PageSize);
+        }
+        catch { errorMsg = "Failed to load products. Check your connection."; }
+        finally { isLoading = false; StateHasChanged(); }
+    }
+
+    private async Task ResetAndLoad()
+    {
+        filter.Page = 1;
+        await LoadData();
+    }
+
+    private async Task GoToPage(int page)
+    {
+        filter.Page = page;
+        await LoadData();
+    }
+
+    // ── Search debounce ───────────────────────────────────────────────────────
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        filter.Search = e.Value?.ToString() ?? string.Empty;
+        filter.Page = 1;
+        _debounce?.Dispose();
+        _debounce = new System.Timers.Timer(400);
+        _debounce.Elapsed += async (_, _) =>
+        {
+            _debounce?.Dispose();
+            _debounce = null;
+            await InvokeAsync(LoadData);
+        };
+        _debounce.AutoReset = false;
+        _debounce.Start();
+    }
+
+    // ── Sorting ───────────────────────────────────────────────────────────────
+    private RenderFragment SortHeader(string col, string label) => __builder =>
+    {
+        var isCurrent = filter.SortBy == col;
+        var icon = isCurrent ? (filter.SortDescending ? " ▼" : " ▲") : string.Empty;
+        __builder.OpenElement(0, "span");
+        __builder.AddAttribute(1, "style", "cursor:pointer;user-select:none;white-space:nowrap");
+        __builder.AddAttribute(2, "onclick", EventCallback.Factory.Create(this, () => ToggleSort(col)));
+        __builder.AddContent(3, label + icon);
+        __builder.CloseElement();
+    };
+
+    private async Task ToggleSort(string col)
+    {
+        if (filter.SortBy == col) filter.SortDescending = !filter.SortDescending;
+        else { filter.SortBy = col; filter.SortDescending = false; }
+        filter.Page = 1;
+        await LoadData();
+    }
+
+    // ── Pagination helpers ────────────────────────────────────────────────────
+    private static IEnumerable<int> PageNumbers(int current, int total)
+    {
+        if (total <= 7) return Enumerable.Range(1, total);
+        var pages = new List<int> { 1 };
+        if (current > 3) pages.Add(-1);
+        for (var i = Math.Max(2, current - 1); i <= Math.Min(total - 1, current + 1); i++)
+            pages.Add(i);
+        if (current < total - 2) pages.Add(-1);
+        pages.Add(total);
+        return pages;
+    }
+
+    // ── Stock badge ───────────────────────────────────────────────────────────
+    private static string StockBadge(string status) => status switch
+    {
+        "InStock"    => "badge-success",
+        "LowStock"   => "badge-warning",
+        "OutOfStock" => "badge-danger",
+        _            => "badge-info"
+    };
+
+    // ── Modal ─────────────────────────────────────────────────────────────────
+    private void OpenModal(ProductDto? p)
+    {
+        editingId    = p?.Id;
+        modalErrors  = [];
+        successMsg   = null;
+        f = p is null ? new() : new()
+        {
+            Name = p.Name, Description = p.Description ?? string.Empty,
+            SKU = p.SKU, Price = p.Price, CostPrice = p.CostPrice,
+            ReorderLevel = p.ReorderLevel, ImageUrl = p.ImageUrl ?? string.Empty,
+            CategoryId = p.CategoryId, IsActive = p.IsActive,
+            StockQuantity = p.StockQuantity
+        };
+        showModal = true;
+    }
+
+    private void CloseModal()
+    {
+        showModal    = false;
+        modalErrors  = [];
+        modalLoading = false;
+    }
+
+    private async Task SaveProduct()
+    {
+        modalLoading = true;
+        modalErrors  = [];
+        StateHasChanged();
+
+        HttpResponseMessage res;
+        if (editingId.HasValue)
+            res = await Api.UpdateProductAsync(editingId.Value,
+                new UpdateProductDto(f.Name, f.Description, f.SKU, f.Price, f.CostPrice,
+                    f.ReorderLevel, f.ImageUrl, f.CategoryId, f.IsActive));
+        else
+            res = await Api.CreateProductAsync(
+                new CreateProductDto(f.Name, f.Description, f.SKU, f.Price, f.CostPrice,
+                    f.StockQuantity, f.ReorderLevel, f.ImageUrl, f.CategoryId));
+
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg = editingId.HasValue ? $"'{f.Name}' updated." : $"'{f.Name}' added.";
+            CloseModal();
+            filter.Page = 1;
+            await LoadData();
+        }
+        else
+        {
+            var body = await res.Content.ReadAsStringAsync();
+            modalErrors = ["Save failed. Check all required fields and try again."];
+        }
+        modalLoading = false;
+    }
+
+    // ── Delete ────────────────────────────────────────────────────────────────
+    private void ConfirmDelete(ProductDto p) { deleteTarget = p; successMsg = null; }
+
+    private async Task ExecuteDelete()
+    {
+        if (deleteTarget is null) return;
+        modalLoading = true;
+        var res = await Api.DeleteProductAsync(deleteTarget.Id);
+        if (res.IsSuccessStatusCode)
+        {
+            successMsg = $"'{deleteTarget.Name}' deactivated.";
+            deleteTarget = null;
+            filter.Page = 1;
+            await LoadData();
+        }
+        else errorMsg = "Failed to deactivate product.";
+        modalLoading = false;
+    }
+
+    // ── Bulk import ───────────────────────────────────────────────────────────
+    private void OpenBulkModal()
+    {
+        showBulkModal = true;
+        bulkError = null;
+        bulkResult = null;
+    }
+
+    private void CloseBulkModal()
+    {
+        showBulkModal = false;
+        bulkLoading = false;
+    }
+
+    private async Task HandleBulkFileSelected(InputFileChangeEventArgs e)
+    {
+        bulkLoading = true;
+        bulkError = null;
+        bulkResult = null;
+        StateHasChanged();
+
+        try
+        {
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 20_000_000);
+            var (result, error) = await Api.BulkImportProductsFileAsync(stream, e.File.Name);
+            bulkResult = result;
+            bulkError = error;
+            if (result is { SuccessCount: > 0 })
+            {
+                filter.Page = 1;
+                await LoadData();
+            }
+        }
+        catch
+        {
+            bulkError = "Import failed. The file may be too large or in an unsupported format.";
+        }
+        finally
+        {
+            bulkLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    // ── Sample data generator ────────────────────────────────────────────────
+    private void OpenSeedModal()
+    {
+        showSeedModal = true;
+        seedError = null;
+        seedResult = null;
+    }
+
+    private void CloseSeedModal()
+    {
+        showSeedModal = false;
+        seedLoading = false;
+    }
+
+    private async Task RunSeed()
+    {
+        seedLoading = true;
+        seedError = null;
+        seedResult = null;
+        StateHasChanged();
+
+        var (result, error) = await Api.SeedSampleProductsAsync();
+        seedResult = result;
+        seedError = error;
+        if (result is { SuccessCount: > 0 })
+        {
+            filter.Page = 1;
+            await LoadData();
+        }
+
+        seedLoading = false;
+        StateHasChanged();
+    }
+
+    // ── Inner types ───────────────────────────────────────────────────────────
+    private class FilterState
+    {
+        public string  Search          { get; set; } = string.Empty;
+        public int     CategoryId      { get; set; } = 0;
+        public bool    IncludeInactive { get; set; } = false;
+        public string  StockFilter     { get; set; } = "All";
+        public string  SortBy          { get; set; } = "Name";
+        public bool    SortDescending  { get; set; } = false;
+        public int     Page            { get; set; } = 1;
+        public int     PageSize        { get; set; } = 10;
+    }
+
+    private class ProductForm
+    {
+        public string  Name          { get; set; } = string.Empty;
+        public string  Description   { get; set; } = string.Empty;
+        public string  SKU           { get; set; } = string.Empty;
+        public decimal Price         { get; set; }
+        public decimal CostPrice     { get; set; }
+        public int     StockQuantity { get; set; }
+        public int     ReorderLevel  { get; set; } = 10;
+        public string  ImageUrl      { get; set; } = string.Empty;
+        public int     CategoryId    { get; set; }
+        public bool    IsActive      { get; set; } = true;
+    }
+}

@@ -1,0 +1,35 @@
+@using POS.Web.Services
+@inherits LayoutComponentBase
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+
+@if (!AuthState.IsAuthenticated)
+{
+    Nav.NavigateTo("/login");
+}
+else
+{
+    <div class="pos-shell">
+        <NavMenu @ref="navMenu" />
+        <main class="pos-main">
+            <div class="pos-topbar">
+                <button class="topbar-menu-btn" @onclick="OpenSidebar" aria-label="Open navigation">☰</button>
+                <div class="topbar-title">@PageTitle</div>
+                <div class="topbar-actions">
+                    <span class="topbar-time">@DateTime.Now.ToString("ddd, dd MMM yyyy HH:mm")</span>
+                </div>
+            </div>
+            <div class="pos-content">
+                @Body
+            </div>
+        </main>
+    </div>
+}
+
+@code {
+    [CascadingParameter] public string PageTitle { get; set; } = "ShopPOS";
+
+    private NavMenu navMenu = default!;
+
+    private void OpenSidebar() => navMenu?.OpenMobile();
+}

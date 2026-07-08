@@ -1,0 +1,62 @@
+@page "/reports/inventory"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Inventory Report")">
+<div>
+    <div class="page-header">
+        <h1 class="page-title">Inventory Report</h1>
+        <button class="btn btn-primary" @onclick="Load">Refresh</button>
+    </div>
+
+    @if (report is null)
+    {
+        <div class="empty-state"><div class="spinner"></div></div>
+    }
+    else
+    {
+        <div class="grid grid-4" style="margin-bottom:20px">
+            <div class="stat-card"><div class="stat-icon" style="background:#dbeafe">📦</div><div><div class="stat-value">@report.TotalProducts</div><div class="stat-label">Total Products</div></div></div>
+            <div class="stat-card"><div class="stat-icon" style="background:#fef3c7">⚠️</div><div><div class="stat-value">@report.LowStockCount</div><div class="stat-label">Low Stock</div></div></div>
+            <div class="stat-card"><div class="stat-icon" style="background:#fee2e2">❌</div><div><div class="stat-value">@report.OutOfStockCount</div><div class="stat-label">Out of Stock</div></div></div>
+            <div class="stat-card"><div class="stat-icon" style="background:#dcfce7">💵</div><div><div class="stat-value">@report.TotalInventoryValue.ToString("N0")</div><div class="stat-label">Inventory Value</div></div></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><span class="card-title">Product Stock Levels</span></div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Stock</th><th>Reorder Lvl</th><th>Cost Price</th><th>Stock Value</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in report.Products)
+                        {
+                            <tr>
+                                <td><code>@p.SKU</code></td>
+                                <td>@p.Name</td>
+                                <td>@p.CategoryName</td>
+                                <td><strong>@p.CurrentStock</strong></td>
+                                <td>@p.ReorderLevel</td>
+                                <td>@p.CostPrice.ToString("N2")</td>
+                                <td>@p.StockValue.ToString("N2")</td>
+                                <td>
+                                    <span class="badge @(p.StockStatus == "In Stock" ? "badge-success" : p.StockStatus == "Low Stock" ? "badge-warning" : "badge-danger")">
+                                        @p.StockStatus
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+</CascadingValue>
+
+@code {
+    private InventoryReportDto? report;
+    protected override async Task OnInitializedAsync() => await Load();
+    private async Task Load() => report = await Api.GetInventoryReportAsync();
+}

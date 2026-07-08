@@ -1,0 +1,187 @@
+@page "/admin/ai-product-assistant"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("AI Product Assistant")">
+<div>
+
+@if (!AuthState.IsAdmin) { Nav.NavigateTo("/"); return; }
+
+    <div class="page-header">
+        <h1 class="page-title">AI Product Assistant</h1>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;padding:20px">
+        <div class="form-group">
+            <label class="form-label">Describe what to generate</label>
+            <textarea class="form-control" rows="2" @bind="prompt" disabled="@isGenerating"
+                      placeholder='e.g. &quot;Add 20 beverages&quot; or &quot;Generate 50 grocery products with price range $2-$10&quot;'></textarea>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+                Examples: Add 20 beverages · Generate 50 grocery products · Create 15 bakery items ·
+                Add 30 pharmacy products · Generate soft drinks · Add dairy products with stock quantity 40
+            </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn btn-primary" @onclick="Generate" disabled="@(isGenerating || string.IsNullOrWhiteSpace(prompt))">
+                @(isGenerating ? "Generating…" : "Generate")
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(errorMsg))
+    { <div class="alert alert-danger">@errorMsg</div> }
+    @if (!string.IsNullOrEmpty(successMsg))
+    { <div class="alert alert-success">@successMsg</div> }
+
+    @if (isGenerating)
+    {
+        <div class="empty-state"><div class="spinner"></div><p style="margin-top:8px">Analyzing prompt and generating preview…</p></div>
+    }
+    else if (preview is not null && preview.Success)
+    {
+        <div class="card" style="padding:0">
+            <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <div>
+                    <strong>@preview.PreviewProducts.Count()</strong> product(s) proposed for category
+                    <strong>@preview.ResolvedCategoryName</strong> — review before saving.
+                </div>
+                <div style="display:flex;gap:8px">
+                    <button class="btn btn-secondary" @onclick="CancelPreview" disabled="@isSaving">Cancel</button>
+                    <button class="btn btn-primary" @onclick="Confirm" disabled="@isSaving">
+                        @(isSaving ? "Saving…" : "Confirm & Save")
+                    </button>
+                </div>
+            </div>
+            <div class="table-wrap" style="max-height:480px;overflow-y:auto">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Name</th><th>SKU</th><th>Barcode</th><th>Category</th>
+                            <th style="text-align:right">Purchase</th><th style="text-align:right">Selling</th>
+                            <th style="text-align:right">Stock</th><th style="text-align:right">Reorder</th>
+                            <th>Unit</th><th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in preview.PreviewProducts)
+                        {
+                            <tr>
+                                <td>@p.Name</td>
+                                <td><code style="font-size:12px">@p.SKU</code></td>
+                                <td><code style="font-size:12px">@p.Barcode</code></td>
+                                <td>@p.CategoryName</td>
+                                <td style="text-align:right">@p.PurchasePrice.ToString("N2")</td>
+                                <td style="text-align:right">@p.SellingPrice.ToString("N2")</td>
+                                <td style="text-align:right">@p.StockQuantity</td>
+                                <td style="text-align:right">@p.ReorderLevel</td>
+                                <td>@p.Unit</td>
+                                <td><span class="badge badge-success">@p.Status</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else if (saveResult is not null)
+    {
+        <div class="card" style="padding:20px">
+            <div class="alert @(saveResult.FailureCount == 0 ? "alert-success" : "alert-warning")">
+                Saved @saveResult.SuccessCount of @saveResult.TotalRequested requested product(s).
+                @(saveResult.FailureCount > 0 ? $"{saveResult.FailureCount} row(s) failed." : "")
+            </div>
+            @if (saveResult.RowErrors.Any())
+            {
+                <div class="table-wrap" style="max-height:220px;overflow-y:auto">
+                    <table>
+                        <thead><tr><th>Row</th><th>SKU</th><th>Errors</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in saveResult.RowErrors)
+                            {
+                                <tr>
+                                    <td>@e.RowNumber</td>
+                                    <td><code style="font-size:12px">@e.SKU</code></td>
+                                    <td style="font-size:12px">@string.Join("; ", e.Errors)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+
+</div>
+</CascadingValue>
+
+@code {
+    private string prompt = string.Empty;
+    private bool isGenerating;
+    private bool isSaving;
+    private string? errorMsg;
+    private string? successMsg;
+    private AiPromptAnalysisResultDto? preview;
+    private AiGenerationSaveResultDto? saveResult;
+
+    private async Task Generate()
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+
+        isGenerating = true;
+        errorMsg = null;
+        successMsg = null;
+        preview = null;
+        saveResult = null;
+        StateHasChanged();
+
+        var (result, error) = await Api.AnalyzeAiPromptAsync(prompt);
+        if (error is not null)
+            errorMsg = error;
+        else if (result is { Success: false })
+            errorMsg = string.Join(" ", result.Errors);
+        else
+            preview = result;
+
+        isGenerating = false;
+        StateHasChanged();
+    }
+
+    private async Task Confirm()
+    {
+        var currentPreview = preview;
+        if (currentPreview is null) return;
+
+        isSaving = true;
+        errorMsg = null;
+        StateHasChanged();
+
+        var request = new AiConfirmGenerationRequestDto(prompt, currentPreview.PreviewProducts.ToList());
+        var (result, error) = await Api.ConfirmAiGenerationAsync(request);
+
+        if (error is not null)
+        {
+            errorMsg = error;
+        }
+        else
+        {
+            saveResult = result;
+            successMsg = "Generation complete.";
+            preview = null;
+            prompt = string.Empty;
+        }
+
+        isSaving = false;
+        StateHasChanged();
+    }
+
+    private void CancelPreview()
+    {
+        preview = null;
+        errorMsg = null;
+        successMsg = null;
+    }
+}

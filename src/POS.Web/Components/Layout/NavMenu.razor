@@ -1,0 +1,122 @@
+@implements IDisposable
+@using POS.Web.Services
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+
+<div class="sidebar @(mobileOpen ? "sidebar-mobile-open" : "")">
+    <div class="sidebar-brand">
+        <span class="brand-icon">🛒</span>
+        <span class="brand-text">ShopPOS</span>
+        <button class="sidebar-mobile-toggle" @onclick="ToggleMobile" aria-label="Close navigation">✕</button>
+    </div>
+    <nav class="sidebar-nav">
+        <div class="nav-section">
+            <span class="nav-label">MAIN</span>
+            <a href="/" class="nav-item @IsActive("/")" @onclick="CloseMobile">
+                <span>📊</span> Dashboard
+            </a>
+            <a href="/pos" class="nav-item @IsActive("/pos")" @onclick="CloseMobile">
+                <span>🏪</span> POS Terminal
+            </a>
+            <a href="/sales" class="nav-item @IsActive("/sales")" @onclick="CloseMobile">
+                <span>🧾</span> Sales History
+            </a>
+        </div>
+        <div class="nav-section">
+            <span class="nav-label">MANAGEMENT</span>
+            <a href="/products" class="nav-item @IsActive("/products")" @onclick="CloseMobile">
+                <span>📦</span> Products
+            </a>
+            <a href="/categories" class="nav-item @IsActive("/categories")" @onclick="CloseMobile">
+                <span>🏷️</span> Categories
+            </a>
+            <a href="/customers" class="nav-item @IsActive("/customers")" @onclick="CloseMobile">
+                <span>👥</span> Customers
+            </a>
+            <a href="/inventory" class="nav-item @IsActive("/inventory")" @onclick="CloseMobile">
+                <span>📋</span> Inventory
+            </a>
+        </div>
+        <div class="nav-section">
+            <span class="nav-label">ANALYTICS</span>
+            <a href="/reports/sales" class="nav-item @IsActive("/reports/sales")" @onclick="CloseMobile">
+                <span>📈</span> Sales Report
+            </a>
+            <a href="/reports/inventory" class="nav-item @IsActive("/reports/inventory")" @onclick="CloseMobile">
+                <span>📉</span> Inventory Report
+            </a>
+        </div>
+        @if (AuthState.IsAdmin)
+        {
+            <div class="nav-section">
+                <span class="nav-label">ADMIN</span>
+                <a href="/admin/users" class="nav-item @IsActive("/admin/users")" @onclick="CloseMobile">
+                    <span>🔐</span> Users
+                </a>
+                <a href="/admin/ai-product-assistant" class="nav-item @IsActive("/admin/ai-product-assistant")" @onclick="CloseMobile">
+                    <span>🤖</span> AI Product Assistant
+                </a>
+            </div>
+        }
+    </nav>
+    <div class="sidebar-footer">
+        <div class="user-info" style="cursor:pointer" @onclick='() => Nav.NavigateTo("/account/profile")'>
+            <div class="user-avatar">@AuthState.UserName.FirstOrDefault()</div>
+            <div>
+                <div class="user-name">@AuthState.UserName</div>
+                <div class="user-role">@(AuthState.IsAdmin ? "Admin" : "Cashier")</div>
+            </div>
+        </div>
+        <button class="btn-logout" title="Logout" @onclick="Logout">⏻</button>
+    </div>
+</div>
+
+@* Mobile overlay backdrop *@
+@if (mobileOpen)
+{
+    <div class="sidebar-backdrop" @onclick="CloseMobile"></div>
+}
+
+@code {
+    private bool mobileOpen;
+
+    protected override void OnInitialized()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+
+    private string IsActive(string path)
+    {
+        var current = Nav.ToBaseRelativePath(Nav.Uri);
+        if (path == "/")
+            return current == "" ? "active" : "";
+        var trimmed = path.TrimStart('/');
+        return (current == trimmed || current.StartsWith(trimmed + "/")) ? "active" : "";
+    }
+
+    public void OpenMobile() { mobileOpen = true; StateHasChanged(); }
+
+    private void ToggleMobile() => mobileOpen = !mobileOpen;
+
+    private void CloseMobile() => mobileOpen = false;
+
+    private async Task Logout()
+    {
+        await Api.LogoutAsync();
+        Api.ClearTokens();
+        AuthState.Logout();
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+
+    [Inject] private POS.Web.Services.PosApiService Api { get; set; } = default!;
+}

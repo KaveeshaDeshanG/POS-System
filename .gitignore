@@ -1,0 +1,54 @@
+# Build outputs
+bin/
+obj/
+out/
+
+# Visual Studio
+*.user
+*.suo
+.vs/
+*.vsidx
+*.vspscc
+
+# NuGet
+packages/
+*.nupkg
+!**/[Pp]ackages/build/
+
+# Secrets & environment
+appsettings.Development.json
+appsettings.Production.json
+appsettings.Staging.json
+*.env
+.env
+secrets.json
+
+# EF Core migrations snapshot backups
+*.bak
+
+# Logs
+logs/
+*.log
+*.log.*
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# JetBrains Rider
+.idea/
+*.iml
+
+# Test results
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+# Publish output
+publish/
+wwwroot/dist/
+
+# User-uploaded files
+src/POS.Web/wwwroot/uploads/

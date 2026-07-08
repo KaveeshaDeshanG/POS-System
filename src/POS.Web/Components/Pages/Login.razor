@@ -1,0 +1,134 @@
+@page "/login"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@inject AuthStateService AuthState
+@inject NavigationManager Nav
+@layout POS.Web.Components.Layout.EmptyLayout
+
+<div class="login-page">
+    <div class="login-card">
+        <div class="login-logo">
+            <div class="logo-icon">🛒</div>
+            <div class="logo-text">ShopPOS</div>
+            <div class="logo-sub">Point of Sale System</div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMsg))
+        {
+            <div class="alert alert-danger" role="alert">
+                @errorMsg
+            </div>
+        }
+
+        @if (isLockedOut)
+        {
+            <div class="alert alert-danger" role="alert">
+                <strong>Account locked.</strong> Too many failed attempts. Please wait before trying again.
+            </div>
+        }
+
+        <form @onsubmit="HandleLogin" @onsubmit:preventDefault>
+            <div class="form-group">
+                <label class="form-label" for="email">Email</label>
+                <input id="email" class="form-control @(showErrors && string.IsNullOrEmpty(email) ? "is-invalid" : "")"
+                       type="email" @bind="email" @bind:event="oninput"
+                       placeholder="admin@shoppos.com" autocomplete="email" required />
+                @if (showErrors && string.IsNullOrEmpty(email))
+                {
+                    <div class="invalid-feedback">Email is required.</div>
+                }
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="password">Password</label>
+                <div style="position:relative">
+                    <input id="password"
+                           class="form-control @(showErrors && string.IsNullOrEmpty(password) ? "is-invalid" : "")"
+                           type="@(showPassword ? "text" : "password")"
+                           @bind="password" @bind:event="oninput"
+                           placeholder="••••••••" autocomplete="current-password" required />
+                    <button type="button" class="btn btn-icon btn-secondary"
+                            style="position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:4px 8px;border:none;background:none;color:var(--text-muted)"
+                            @onclick="() => showPassword = !showPassword"
+                            aria-label="Toggle password visibility">
+                        @(showPassword ? "🙈" : "👁️")
+                    </button>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary"
+                    style="width:100%;margin-top:16px;padding:12px"
+                    disabled="@(isLoading || isLockedOut)">
+                @if (isLoading)
+                {
+                    <span class="spinner"></span>
+                    <span style="margin-left:8px">Signing in...</span>
+                }
+                else
+                {
+                    <span>Sign In</span>
+                }
+            </button>
+        </form>
+
+        <div style="margin-top:16px;text-align:center;font-size:12px;color:var(--text-muted)">
+            Default: admin@shoppos.com · Admin@123!
+        </div>
+    </div>
+</div>
+
+@code {
+    private string email = string.Empty;
+    private string password = string.Empty;
+    private string? errorMsg;
+    private bool isLoading;
+    private bool isLockedOut;
+    private bool showPassword;
+    private bool showErrors;
+
+    protected override void OnInitialized()
+    {
+        if (AuthState.IsAuthenticated)
+            Nav.NavigateTo("/", replace: true);
+    }
+
+    private async Task HandleLogin()
+    {
+        showErrors = true;
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password)) return;
+
+        isLoading = true;
+        errorMsg = null;
+        isLockedOut = false;
+
+        try
+        {
+            var dto = new LoginDto(email.Trim(), password);
+            var (data, error) = await Api.LoginAsync(dto);
+
+            if (data is not null)
+            {
+                Api.SetTokens(data.AccessToken);
+                AuthState.SetSession(data);
+                Nav.NavigateTo("/", replace: true);
+            }
+            else
+            {
+                isLockedOut = error?.Contains("locked") == true;
+                errorMsg = error ?? "Invalid email or password.";
+            }
+        }
+        catch (HttpRequestException)
+        {
+            errorMsg = "Cannot connect to the server. Please ensure the API is running.";
+        }
+        catch
+        {
+            errorMsg = "An unexpected error occurred. Please try again.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

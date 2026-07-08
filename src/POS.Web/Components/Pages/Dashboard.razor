@@ -1,0 +1,109 @@
+@page "/"
+@using POS.Application.DTOs
+@using POS.Web.Services
+@inject PosApiService Api
+@layout POS.Web.Components.Layout.MainLayout
+
+<CascadingValue Value="@("Dashboard")">
+<div>
+@if (dashboard is null)
+{
+    <div class="empty-state"><div class="spinner"></div><p>Loading dashboard...</p></div>
+}
+else
+{
+    <div class="grid grid-4" style="margin-bottom:20px">
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#dbeafe">💰</div>
+            <div>
+                <div class="stat-value">@dashboard.TodaySales.ToString("N2")</div>
+                <div class="stat-label">Today's Sales</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#dcfce7">🧾</div>
+            <div>
+                <div class="stat-value">@dashboard.TodayTransactions</div>
+                <div class="stat-label">Today's Transactions</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#fef3c7">📦</div>
+            <div>
+                <div class="stat-value">@dashboard.TotalProducts</div>
+                <div class="stat-label">Total Products</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#fee2e2">⚠️</div>
+            <div>
+                <div class="stat-value">@dashboard.LowStockProducts</div>
+                <div class="stat-label">Low Stock Alerts</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid grid-2">
+        <div class="card">
+            <div class="card-header"><span class="card-title">Top Products</span></div>
+            <table>
+                <thead><tr><th>Product</th><th>Sold</th><th>Revenue</th></tr></thead>
+                <tbody>
+                    @foreach (var p in dashboard.TopProducts)
+                    {
+                        <tr>
+                            <td>@p.ProductName</td>
+                            <td>@p.TotalSold</td>
+                            <td>@p.Revenue.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="card">
+            <div class="card-header"><span class="card-title">Recent Sales</span></div>
+            <table>
+                <thead><tr><th>Invoice</th><th>Customer</th><th>Amount</th></tr></thead>
+                <tbody>
+                    @foreach (var s in dashboard.RecentSales)
+                    {
+                        <tr>
+                            <td><code>@s.InvoiceNumber</code></td>
+                            <td>@(s.CustomerName ?? "Walk-in")</td>
+                            <td>@s.Total.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Weekly Sales</span>
+            <span>Month Total: <strong>@dashboard.MonthSales.ToString("N2")</strong></span>
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:12px;height:120px;padding:8px 0">
+            @{
+                var maxAmt = dashboard.WeeklySales.Max(s => s.Amount);
+                if (maxAmt == 0) maxAmt = 1;
+            }
+            @foreach (var day in dashboard.WeeklySales)
+            {
+                var h = (int)(day.Amount / maxAmt * 100);
+                <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
+                    <span style="font-size:11px;color:var(--text-muted)">@day.Amount.ToString("N0")</span>
+                    <div style="width:100%;background:var(--primary);border-radius:4px 4px 0 0;height:@(h)px;min-height:4px;transition:height .3s"></div>
+                    <span style="font-size:12px;color:var(--text-muted)">@day.Label</span>
+                </div>
+            }
+        </div>
+    </div>
+}
+</div>
+</CascadingValue>
+
+@code {
+    private DashboardDto? dashboard;
+    protected override async Task OnInitializedAsync() => dashboard = await Api.GetDashboardAsync();
+}
